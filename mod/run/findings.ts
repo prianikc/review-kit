@@ -70,7 +70,7 @@ export interface TriageAnswer {
   evidence?: string
 }
 
-interface RawFunnel {
+export interface RawFunnel {
   findings: Finding[]
   verdicts: Array<Record<string, unknown>>
   refuter: string
@@ -219,9 +219,8 @@ function applyThreshold(items: Finding[], table: ThresholdRow[]): [Finding[], Fi
 }
 
 function readRaw(raw: unknown): RawFunnel {
-  const box = raw as Record<string, unknown> | null
-  const result = (box && 'workflowProgress' in box ? box.result : box) as RawFunnel | null
-  if (!result || typeof result !== 'object' || !Array.isArray(result.findings)) throw new Error('Workflow не вернул результат — ревью агентами не состоялось')
+  const result = raw as RawFunnel | null
+  if (!result || typeof result !== 'object' || !Array.isArray(result.findings)) throw new Error('воронка не вернула результат — ревью агентами не состоялось')
   if (result.roles?.length && result.roles.every(role => result.failed?.includes(role))) throw new Error(`ни один агент-искатель не ответил (${result.roles.join(', ')}) — ревью агентами не состоялось`)
   return { findings: result.findings, verdicts: result.verdicts ?? [], refuter: result.refuter ?? 'ok', failed: result.failed ?? [], roles: result.roles ?? [], notChecked: result.notChecked ?? [] }
 }

@@ -12,12 +12,11 @@ import { openThreads, othersThreads } from '../run/review.ts'
 import { RUN_FILES_EXCLUDE, projectRoot, exclude, runner, readJson } from './engine.ts'
 import { activeRun, runFacts, runDir, runContext } from './state.ts'
 import { forge, botLogins } from './forge.ts'
+import { funnelRunning, startFunnel, type FunnelId, type FunnelJob } from './funnel.ts'
 
 export type PrepareKind = 'review' | 'feedback' | 'fix-check'
 
-export type WorkflowId = 'funnel' | 'triage' | 'fix-check'
-
-export interface WorkflowSpec { id: WorkflowId; scriptPath: string; args: Record<string, unknown> }
+export type { FunnelId } from './funnel.ts'
 
 export const DISCUSSION_TRUNCATED = 'обсуждение PR обрезано по лимиту — часть комментариев агенты не видели'
 
@@ -36,9 +35,10 @@ export async function loadDiscussion($: EngineInterface, pr: number, { descripti
   return discussionOf(data, { bots, description })
 }
 
-export async function writeWorkflow($: EngineInterface, w: { pr: number; dir: string; id: WorkflowId; base: string; head: string; rulesRev: string; foreign: boolean; discussion: Discussion & { failed?: string }; items?: TriageItem[]; scope?: string }): Promise<{ spec: WorkflowSpec; notes: string[] }> {
+export async function writeInput($: EngineInterface, w: { pr: number; dir: string; id: FunnelId; base: string; head: string; rulesRev: string; foreign: boolean; discussion: Discussion & { failed?: string }; items?: TriageItem[]; scope?: string }): Promise<{ job: FunnelJob; notes: string[] }> {
   const run = runner($)
   const out = `${w.dir}/${w.id}`
+  if (funnelRunning(out)) throw new Error(`агенты PR ${w.pr} уже работают (${w.id}) — дождись сообщения «агенты PR ${w.pr} закончили»`)
   const sha = async (rev: string) => (await gitText(run, ['rev-parse', rev])).trim()
   const [base, head, rulesRev] = await Promise.all([sha(w.base), sha(w.head), sha(w.rulesRev)])
   const { rules, changedRules } = await readRules(run, { rev: rulesRev, base, head })
@@ -55,19 +55,15 @@ export async function writeWorkflow($: EngineInterface, w: { pr: number; dir: st
   await $.fs.write(`${out}/range.json`, JSON.stringify({ base, head }))
   await $.fs.write(`${out}/input.md`, input)
   await $.fs.write(`${out}/discussion.json`, JSON.stringify(discussionFacts(w.discussion)))
-  const script = `${w.items ? 'triage' : 'review-funnel'}.js`
-  await $.fs.write(`${out}/${script}`, String(await $.fs.read(`${$.plugin.root}/funnel/${script}`)))
   const copies = [...rules.keys()].map(path => `${out}/rules/${path}`)
   const roles = w.items ? [] : rules.size ? ['correctness', 'quality'] : ['correctness']
   for (const role of w.items ? ['triage'] : [...roles, 'refuter']) await $.fs.write(`${out}/manifest-${role}.txt`, manifestText(copies, notes))
   const rel = `.review-kit/run/${w.pr}/${w.id}`
-  const args = w.items
-    ? { pr: w.pr, input: `${rel}/input.md`, manifestDir: rel, ids: w.items.map(item => item.id) }
-    : { pr: w.pr, input: `${rel}/input.md`, manifestDir: rel, roles }
-  return { spec: { id: w.id, scriptPath: `${out}/${script}`, args }, notes }
+  const job: FunnelJob = w.items ? { pr: w.pr, id: w.id, out, rel, ids: w.items.map(item => item.id) } : { pr: w.pr, id: w.id, out, rel, roles }
+  return { job, notes }
 }
 
-export async function prepare($: EngineInterface, pr: number, kind: PrepareKind, paths: string[]): Promise<{ workflows: WorkflowSpec[]; notes: string[]; overview?: string }> {
+export async function prepare($: EngineInterface, pr: number, kind: PrepareKind, paths: string[]): Promise<{ started: FunnelId[]; notes: string[]; overview?: string }> {
   const { dir, context } = await runContext($, pr)
   const loaded: { data?: PrData; discussion: Discussion & { failed?: string } } = await Promise.all([loadPr(await forge($), pr), botLogins($)]).then(([data, bots]) => ({ data, discussion: discussionOf(data, { bots, description: true }) }), (error: unknown) => {
     const failed = (error as Error).message
@@ -77,19 +73,20 @@ export async function prepare($: EngineInterface, pr: number, kind: PrepareKind,
   await $.fs.write(`${dir}/discussion.json`, JSON.stringify(discussionFacts(discussion)))
   if (kind === 'review') await $.fs.write(`${dir}/snapshot.json`, JSON.stringify({ headSha: context.headSha, commentIds: loaded.data ? commentIds(loaded.data) : null }))
   const base = { pr, dir, discussion }
-  const parts: Array<{ spec: WorkflowSpec; notes: string[] }> = []
-  if (kind === 'review') parts.push(await writeWorkflow($, { ...base, id: 'funnel', base: context.base, head: context.head, rulesRev: context.base, foreign: true }))
+  const parts: Array<{ job: FunnelJob; notes: string[] }> = []
+  if (kind === 'review') parts.push(await writeInput($, { ...base, id: 'funnel', base: context.base, head: context.head, rulesRev: context.base, foreign: true }))
   if (kind === 'feedback') {
     const intake = JSON.parse(String(await $.fs.read(`${dir}/intake.json`))) as { items: TriageItem[] }
-    parts.push(await writeWorkflow($, { ...base, id: 'triage', base: context.base, head: 'HEAD', rulesRev: 'HEAD', foreign: false, items: intake.items }))
+    parts.push(await writeInput($, { ...base, id: 'triage', base: context.base, head: 'HEAD', rulesRev: 'HEAD', foreign: false, items: intake.items }))
   }
   if (kind === 'fix-check') {
     const head = await snapshot(runner($), { paths, indexFile: `${dir}/snapshot.index` })
-    parts.push(await writeWorkflow($, { ...base, id: 'fix-check', base: 'HEAD', head, rulesRev: 'HEAD', foreign: false }))
+    parts.push(await writeInput($, { ...base, id: 'fix-check', base: 'HEAD', head, rulesRev: 'HEAD', foreign: false }))
   }
   if (parts.length === 0) throw new Error(`неизвестный вид подготовки ${kind}`)
   const overview = kind === 'feedback' ? await $.fs.read(`${dir}/overview.md`).then(String, () => '') : ''
-  return { workflows: parts.map(part => part.spec), notes: [...new Set(parts.flatMap(part => part.notes))], ...(overview ? { overview } : {}) }
+  for (const part of parts) await startFunnel($, part.job)
+  return { started: parts.map(part => part.job.id), notes: [...new Set(parts.flatMap(part => part.notes))], ...(overview ? { overview } : {}) }
 }
 
 export async function workflowNotes($: EngineInterface, out: string): Promise<{ manifestNotes: string[]; gateRows: GateRow[] }> {
@@ -103,13 +100,21 @@ export async function workflowNotes($: EngineInterface, out: string): Promise<{ 
   }
 }
 
-export async function collect($: EngineInterface, pr: number, id: WorkflowId, outputFile: string): Promise<string> {
+async function rawText($: EngineInterface, pr: number, id: FunnelId, out: string): Promise<string> {
+  const text = await $.fs.read(`${out}/raw.json`).then(String, () => undefined)
+  if (text !== undefined) return text
+  const has = (name: string) => $.fs.read(`${out}/${name}`).then(() => true, () => false)
+  if (funnelRunning(out) || (await has('running.json'))) throw new Error(`агенты ещё работают — дождись сообщения «агенты PR ${pr} закончили (${id})»`)
+  if (await has('interrupted.json')) throw new Error('агенты прерваны перезагрузкой мода или сессии — ревью агентами не состоялось')
+  throw new Error(`воронка ${id} не запускалась — сначала review_prepare`)
+}
+
+export async function collect($: EngineInterface, pr: number, id: FunnelId): Promise<string> {
   const { dir } = await runContext($, pr)
   const out = `${dir}/${id}`
-  const text = String(await $.fs.read(outputFile))
-  await $.fs.write(`${out}/raw.json`, text)
-  const raw = JSON.parse(text) as unknown
+  const raw = JSON.parse(await rawText($, pr, id, out)) as { failed?: string[] }
   if (id === 'triage') {
+    if (raw.failed?.includes('triage')) throw new Error('агент D не ответил — разбор не состоялся')
     const source = JSON.parse(String(await $.fs.read(`${dir}/intake.json`))) as { items?: TriageItem[] }
     const items = finishTriage(raw, source.items ?? [])
     const result = JSON.stringify({ items }, null, 2)

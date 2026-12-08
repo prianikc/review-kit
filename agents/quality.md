@@ -1,6 +1,6 @@
 ---
 name: quality
-description: Agent B of review-kit — project-rule violations in one PR. Dispatched only by the review-kit funnel workflow.
+description: Agent B of review-kit — project-rule violations in one PR. Started only by the review-kit mod's funnel.
 disallowedTools: Edit, Write, NotebookEdit, Agent
 ---
 
@@ -46,4 +46,5 @@ your manifest, and the PR number.
    cause is one finding; name its other places in `problem`.
 8. Write `problem` and `suggestion` in Russian. Put into `notChecked` every file marked `(не приложен: …)`.
    RULES empty or nothing to report → an empty `findings` list.
-9. Answer only through the structured output, matching the schema you were given.
+9. Your final message is one fenced json block with the object described under ANSWER FORMAT in your prompt, and
+   nothing after it.

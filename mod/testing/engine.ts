@@ -9,7 +9,33 @@ export type FakeClaude = (argv: string[], cwd: string) => { exitCode: number; st
 
 export interface FakeCommand { command: string; args?: string }
 
-export function fakeEngine({ root, answers = [], env = {}, claude, command }: { root: string; answers?: string[]; env?: Record<string, string>; claude?: FakeClaude; command?: (input: FakeCommand) => Promise<unknown> }): { $: EngineInterface; asked: string[]; submitted: string[]; logs: string[]; commands: FakeCommand[]; toasts: string[]; invalidated: string[] } {
+export interface FakeTurn { agentId: string; subagentType: string; text: string; n: number }
+
+export type FakeReply = { answer: string; reason?: 'answer' | 'error' } | 'silent'
+
+export interface FakeAgents {
+  respond: (turn: FakeTurn) => Promise<FakeReply>
+  deny?: (subagentType: string) => string | undefined
+  deliver: (e: { agentId: string; answer: string; reason: string }) => void
+}
+
+export function fakeEngine({ root, answers = [], env = {}, claude, command, agents, manualClock = false }: { root: string; answers?: string[]; env?: Record<string, string>; claude?: FakeClaude; command?: (input: FakeCommand) => Promise<unknown>; agents?: FakeAgents; manualClock?: boolean }): { $: EngineInterface; asked: string[]; submitted: string[]; logs: string[]; commands: FakeCommand[]; toasts: string[]; invalidated: string[]; spawned: FakeTurn[]; sent: string[]; fireTimers: () => void } {
+  const spawned: FakeTurn[] = []
+  const sent: string[] = []
+  const turns = new Map<string, { subagentType: string; n: number }>()
+  const timers = new Set<() => void>()
+  const fireTimers = () => {
+    const due = [...timers]
+    timers.clear()
+    due.forEach(fn => fn())
+  }
+  const turn = async (agentId: string, text: string): Promise<void> => {
+    const agent = turns.get(agentId)
+    if (!agents || !agent) throw new Error(`фейковый агент ${agentId} не запущен`)
+    agent.n += 1
+    const reply = await agents.respond({ agentId, subagentType: agent.subagentType, text, n: agent.n })
+    if (reply !== 'silent') setImmediate(() => agents.deliver({ agentId, answer: reply.answer, reason: reply.reason ?? 'answer' }))
+  }
   const asked: string[] = []
   const commands: FakeCommand[] = []
   const toasts: string[] = []
@@ -64,10 +90,39 @@ export function fakeEngine({ root, answers = [], env = {}, claude, command }: { 
         state.set(JSON.stringify(key), value)
       },
     },
-    session: { root: async () => root, id: async () => 'test-session' },
+    session: {
+      root: async () => root,
+      id: async () => 'test-session',
+      send: async ({ to, text }: { to: { agentId: string }; text: string }) => {
+        sent.push(text)
+        if (!turns.has(to.agentId)) return { isDelivered: false, reason: 'нет такого агента' }
+        void turn(to.agentId, text)
+        return { isDelivered: true }
+      },
+    },
+    agent: {
+      spawn: async ({ subagentType = 'general-purpose', prompt }: { subagentType?: string; prompt: string }) => {
+        if (!agents) throw new Error('agent.spawn в фейковом движке без agents')
+        const denied = agents.deny?.(subagentType)
+        if (denied) return { deny: denied }
+        const agentId = `ag-${spawned.length + 1}`
+        spawned.push({ agentId, subagentType, text: prompt, n: 1 })
+        turns.set(agentId, { subagentType, n: 0 })
+        setImmediate(() => void turn(agentId, prompt))
+        return { model: 'fake', agentId }
+      },
+      list: async () => [],
+    },
     clock: {
       sleep: async () => undefined,
-      after: (_ms: number, fn: () => void) => fn(),
+      after: (_ms: number, fn: () => void) => {
+        if (!manualClock) {
+          fn()
+          return { cancel: () => undefined }
+        }
+        timers.add(fn)
+        return { cancel: () => timers.delete(fn) }
+      },
     },
     prompt: {
       submit: async ({ text }: { text: string }) => {
@@ -82,5 +137,5 @@ export function fakeEngine({ root, answers = [], env = {}, claude, command }: { 
     },
     plugin: { root: PLUGIN_ROOT },
   }
-  return { $: $ as unknown as EngineInterface, asked, submitted, logs, commands, toasts, invalidated }
+  return { $: $ as unknown as EngineInterface, asked, submitted, logs, commands, toasts, invalidated, spawned, sent, fireTimers }
 }
