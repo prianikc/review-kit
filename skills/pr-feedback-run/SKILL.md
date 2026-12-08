@@ -11,15 +11,17 @@ Read `.review-kit/run/<N>/context.json` (`status`) and `.review-kit/run/<N>/inta
 
 ## 1. Triage
 
-1. `review_prepare` with `pr`, `kind: "feedback"` → one workflow `triage` and `overview`.
-2. `Workflow` with its `scriptPath` and `args` (an object). This instruction is the user's opt-in. It runs in the
-   background.
-3. While the agent works, show the whole picture of the PR's comments: «Агент разбирает замечания к PR <N> — пока все
+1. `review_prepare` with `pr`, `kind: "feedback"` → `started: ["triage"]` and `overview`. The mod starts agent D itself, in
+   the background; never start it yourself (no Workflow, no Agent tool).
+2. While the agent works, show the whole picture of the PR's comments: «Агент разбирает замечания к PR <N> — пока все
    замечания:» and `overview` exactly as given (numbered items to triage with the whole conversation, then closed threads
    and threads waiting for the reviewer). No `overview` → skip it. Then end the turn with «Итог придёт, когда агент
-   закончит.» and do nothing else until the workflow's notification arrives.
-4. `review_collect` with `pr`, `id: "triage"`, the notification's `<output-file>`. It writes `.review-kit/run/<N>/triage.json`
-   and answers the summary: the same numbers as the overview, each with the verdict and its reason.
+   закончит.» and do nothing else until the mod's message «review-kit: агенты PR <N> закончили (triage)» or «… прерваны …»
+   arrives.
+3. `review_collect` with `pr`, `id: "triage"`. An answer «review-kit: агенты ещё работают …» → end the turn and wait for
+   the mod's message again.
+4. Otherwise it writes `.review-kit/run/<N>/triage.json` and answers the summary: the same numbers as the overview, each
+   with the verdict and its reason.
 5. Any step failed → «Разбор агентом не состоялся» with the line, then triage yourself: for each item read the quoted
    place at the PR head and write `.review-kit/run/<N>/triage.json` = `{"items": [{"id", "class", "reason", "fixed"?}]}` with
    the classes of `${CLAUDE_PLUGIN_ROOT}/agents/triage.md` (valid / todo / invalid / question / out-of-scope; a `stale` item already

@@ -12,15 +12,14 @@ POSIX (Linux, macOS, WSL), git ≥ 2.38, Node 24. Версия — `version` в 
 | `.claude-plugin/` | манифест (`plugin.json`: версия, `userConfig`) и `marketplace.json` |
 | `hooks/hooks.json` | подключает мод `mod/register.ts` |
 | `mod/register.ts` | описания команды `/pr` и инструментов, подключение хуков (логика — в `mod/kit/`), хуки гейта агентов |
-| `mod/kit/` | логика мода: `engine` (общие опоры), `state` (прогон), `forge` (хостинг и конфиг), `start` (старт, stash, самоочистка), `workflow` (вход агентам, сбор), `publish` (ревью, ответы, commit+push), `finish` (`review_finish`), `worktrees` (`review_worktree`), `background` (фоновые сессии ревью: запуск, кнопки `PR-N`, переход, уборка), `gate`, `band` (кнопка PR над промптом); сценарные тесты — `scenarios.test.ts` |
+| `mod/kit/` | логика мода: `engine` (общие опоры), `state` (прогон), `forge` (хостинг и конфиг), `start` (старт, stash, самоочистка), `prepare` (вход агентам, запуск воронки, сбор), `funnel` (агенты A–D через `$.agent.spawn`: ответы из `turn.complete`, gate на ответе, проверка схемы, повторы, таймаут, `raw.json`, сообщение «агенты закончили»), `publish` (ревью, ответы, commit+push), `finish` (`review_finish`), `worktrees` (`review_worktree`), `background` (фоновые сессии ревью: запуск, кнопки `PR-N`, переход, уборка), `gate`, `band` (кнопка PR над промптом); сценарные тесты — `scenarios.test.ts` |
 | `mod/testing/` | опоры тестов: `repo.ts` (git во временной папке), `engine.ts` (фейковый движок) |
 | `mod/forge/` | модель хостинга (`types.ts`), выбор адаптера и токена (`index.ts`), адаптеры (`forgejo.ts`), фейк для тестов |
 | `mod/status.ts` | сценарий и статус PR, intake замечаний |
-| `mod/run/` | правила Claude Code для PR (`rules.ts`), вход агентам (`input.ts`), обсуждение PR (`discussion.ts`), сбор находок и триажа (`findings.ts`), тело ревью и ответы (`review.ts`), обзор и итог замечаний к своему PR (`overview.ts`) |
+| `mod/run/` | правила Claude Code для PR (`rules.ts`), вход агентам (`input.ts`), схемы и проверка ответов агентов (`schemas.ts`), обсуждение PR (`discussion.ts`), сбор находок и триажа (`findings.ts`), тело ревью и ответы (`review.ts`), обзор и итог замечаний к своему PR (`overview.ts`) |
 | `mod/guide.ts` | вход скилла `guide`: цель (PR или коммит), заголовок, сообщение, коммиты, stat, diff |
 | `mod/git.ts` | переключение на PR, раунд, слияние базы, commit+push, уборка, worktree |
 | `mod/manifest.ts` | чистые функции gate: роли, разбор манифеста, непрочитанные файлы |
-| `funnel/` | Workflow-скрипты: `review-funnel.js` (A/B → C), `triage.js` (D) |
 | `agents/` | `correctness` (A), `quality` (B), `refuter` (C), `triage` (D) |
 | `skills/` | для пользователя — `guide`, `pr-flow`, `pr-confl`; внутренние (`user-invocable: false`) — `pr-review-run` (ревью и отчёт), `pr-publish-run` (публикация), `pr-feedback-run` (триаж), `pr-fix-run` (правки, commit+push), `pr-replies-run` (ответы) |
 | `config/funnel.json` | пороги воронки |
@@ -38,7 +37,8 @@ POSIX (Linux, macOS, WSL), git ≥ 2.38, Node 24. Версия — `version` в 
 - Ревью-кит удаляет только своё: ветку ревью, worktree ревью, папку прогона, гайды, свой stash — при завершении
   и при следующем `/pr`. Общую уборку веток и stash кит не делает.
 - Находка агента без сценария отказа отбрасывается.
-- Агенты A–D запускаются только своими типами (`review-kit:correctness` и т.д.) из workflow — gate висит только на них.
+- Агенты A–D запускает только воронка мода (`mod/kit/funnel.ts`) своими типами (`review-kit:correctness` и т.д.); модели
+  они не предлагаются (`agent.offer`), инструмент Workflow кит не использует — gate висит только на них.
 - Кит не зависит от других плагинов и программ и не называет их; чужие возможности — только через точки расширения.
 - Всё зависящее от хостинга — только в адаптере `mod/forge/`. Новая система — новый файл адаптера, регистрация и
   тесты маппинга, без правок ядра; чего система не умеет — через `capabilities`. Исключение: переменные токена читаются

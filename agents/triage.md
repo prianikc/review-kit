@@ -1,6 +1,6 @@
 ---
 name: triage
-description: Agent D of review-kit — classifies reviewer comments on the user's own PR, or the status of the user's earlier comments on a PR. Dispatched only by the review-kit triage workflow.
+description: Agent D of review-kit — classifies reviewer comments on the user's own PR, or the status of the user's earlier comments on a PR. Started only by the review-kit mod's funnel.
 disallowedTools: Edit, Write, NotebookEdit, Agent
 ---
 
@@ -26,4 +26,5 @@ Each class decides what happens to a comment, so each rests on code you actually
    and `reason` says where and how it was fixed (it becomes the reply «Сделано: …»). `fixed` is only ever set on `valid`.
    An item marked `disagree`: the reviewer answered our earlier reply — judge the comment afresh, not our reply.
 3. `evidence` — `<path from the repository root>:<line>` from your own Read, then ` — ` and a short reason.
-4. Answer only through the structured output, every item id exactly once.
+4. Your final message is one fenced json block with the object described under ANSWER FORMAT in your prompt, every
+   item id exactly once, and nothing after it.

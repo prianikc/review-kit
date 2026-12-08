@@ -26,7 +26,9 @@ is allowed, but `commit_push` refuses until it is pushed («не продолж�
 3. The round's paths = paths in `git status --porcelain --ignore-submodules=all` that are not in `status-before.txt`.
    The kit runs no checks: the project's pre-commit hook runs them at commit time.
 4. AskUserQuestion «Прогнать агентов по diff правок?» — yes → `review_prepare` with `pr`, `kind: "fix-check"`,
-   `paths` = the round's paths; `Workflow` with its `scriptPath`/`args`; `review_collect` with `id: "fix-check"`. The agents
+   `paths` = the round's paths (the mod starts the agents itself, in the background — never start them yourself); end the
+   turn and wait for the mod's message «review-kit: агенты PR <N> закончили (fix-check)» or «… прерваны …»;
+   `review_collect` with `pr`, `id: "fix-check"` (an answer «агенты ещё работают» → wait for the message again). The agents
    see the PR's threads too and check each fix against the reviewer's comment and our reply in that thread; a finding with
    `thread` names it — «<thread>: ответили одно, сделали другое». Report the findings; fix what the user picks, then recompute the round's paths (step 3) and ask this question again. A failure here →
    «Ревью агентами не состоялось — не проверено» with the line, go on to step 5 — never `review_finish` from this step.

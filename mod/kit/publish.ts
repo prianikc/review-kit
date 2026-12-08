@@ -6,7 +6,7 @@ import { APPROVABLE, buildDraft, buildReplies, chosenVerdict, parseCovered, type
 import { CONFIRM_TEXT_LIMIT, runner, readJson } from './engine.ts'
 import { writeContext } from './state.ts'
 import { forge } from './forge.ts'
-import { staleness } from './workflow.ts'
+import { staleness } from './prepare.ts'
 
 const EXTENSION_SOURCE = /^ext\/[a-z0-9-]+$/
 
@@ -16,7 +16,7 @@ export async function publishReview($: EngineInterface, { pr, ids, source, verdi
   if (source !== undefined && !EXTENSION_SOURCE.test(source)) return 'not published: source — только ext/<имя> внутри прогона'
   if (source !== undefined && !asked) return 'not published: с source нужен verdict — approve или request-changes'
   if (asked && asked !== 'approve' && asked !== 'request-changes') return `not published: неизвестный вердикт ${String(asked)} — approve или request-changes`
-  if (!(await $.fs.read(`${dir}/findings.json`).then(() => true, () => false))) return 'not published: в этом прогоне нет результатов агентов (findings.json) — вердикт не из чего считать. Сначала ревью агентами: review_prepare → Workflow → review_collect'
+  if (!(await $.fs.read(`${dir}/findings.json`).then(() => true, () => false))) return 'not published: в этом прогоне нет результатов агентов (findings.json) — вердикт не из чего считать. Сначала ревью агентами: review_prepare → сообщение мода «агенты закончили» → review_collect'
   const from = source === undefined ? dir : `${dir}/${source}`
   const stored = await readJson<FindingsResult>($, `${from}/findings.json`, { findings: [], belowBar: [], dropped: [], unconfirmed: [], notChecked: [] })
   const findings = source === undefined ? reviewPool(stored) : stored.findings

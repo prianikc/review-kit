@@ -69,10 +69,11 @@ test('заметки: пропущенные файлы, манифест, ге�
   assert.deepEqual(result.notChecked, ['big.txt — не приложен: больше 60000 символов', 'агент B не запускался', 'агент quality: гейт чтения — exhausted: не прочитаны /r/CLAUDE.md', 'агент quality не ответил — угол quality не проверен'])
 })
 
-test('нет результата / ни один искатель не ответил — ошибка; обёртка workflowProgress снимается', () => {
-  assert.throws(() => collectFindings({ ...base, raw: { workflowProgress: [], result: null } }), /ревью агентами не состоялось/)
+test('нет результата / ни один искатель не ответил — ошибка', () => {
+  assert.throws(() => collectFindings({ ...base, raw: null }), /воронка не вернула результат — ревью агентами не состоялось/)
+  assert.throws(() => collectFindings({ ...base, raw: { findings: 'нет' } }), /воронка не вернула результат/)
   assert.throws(() => collectFindings({ ...base, raw: raw([], [], { failed: ['correctness', 'quality'] }) }), /ни один агент-искатель не ответил/)
-  assert.equal(collectFindings({ ...base, raw: { workflowProgress: [], result: raw([], []) } }).findings.length, 0)
+  assert.equal(collectFindings({ ...base, raw: raw([], []) }).findings.length, 0)
 })
 
 test('normalize: типографика, ё, маркеры списков, разметка', () => {

@@ -8,7 +8,9 @@ import { commitPush, publishReview } from './publish.ts'
 import { routePr, selfClean } from './start.ts'
 import { runFacts } from './state.ts'
 import { backgroundReview, backgroundText, reviewWorktrees, reviewWorktreesAnswer } from './worktrees.ts'
-import { fakeEngine } from '../testing/engine.ts'
+import { fakeEngine, type FakeReply } from '../testing/engine.ts'
+import { abandonFunnels, settleTurn } from './funnel.ts'
+import { collect, prepare } from './prepare.ts'
 import { repo } from '../testing/repo.ts'
 import { fakeProvider } from '../forge/fake.ts'
 import type { PullRequest, Review, Thread } from '../forge/types.ts'
@@ -270,4 +272,65 @@ test('review_worktree: ответ с готовым русским тексто�
   const answer = await reviewWorktreesAnswer(fakeEngine({ root: r.dir, claude: bgClaude().claude }).$, [7])
   assert.equal(answer.trees.length, 1)
   assert.equal(answer.text, 'Ревью PR 7 запущено в фоне (сессия PR-7) — кнопка PR-7 появится над промптом, когда ревью закончится.')
+})
+
+async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 10))
+  assert.ok(check(), 'не дождались')
+}
+
+function agentsWith(reply: (type: string) => FakeReply) {
+  return { deliver: settleTurn, respond: async ({ subagentType }: { subagentType: string }) => reply(subagentType) }
+}
+
+const NO_FINDINGS: FakeReply = { answer: '```json\n{"findings":[],"notChecked":[]}\n```' }
+
+test('ревью: review_prepare отвечает сразу started [funnel]; после агентов — сообщение; review_collect пишет findings.json', async () => {
+  const { r } = prRepo()
+  const { $, submitted, spawned } = fakeEngine({ root: r.dir, manualClock: true, agents: agentsWith(() => NO_FINDINGS) })
+  await routePr($, 7, 'return')
+  const answer = await prepare($, 7, 'review', [])
+  assert.deepEqual(answer.started, ['funnel'])
+  assert.equal('workflows' in answer, false)
+  await until(() => submitted.some(text => text.startsWith('review-kit: агенты PR 7 закончили (funnel)')))
+  assert.deepEqual(spawned.map(turn => turn.subagentType), ['review-kit:correctness'])
+  const result = JSON.parse(await collect($, 7, 'funnel')) as { findings: unknown[] }
+  assert.deepEqual(result.findings, [])
+  assert.equal(existsSync(join(r.dir, '.review-kit/run/7/findings.json')), true)
+  assert.equal(existsSync(join(r.dir, '.review-kit/run/7/funnel/review-funnel.js')), false)
+})
+
+test('review_collect до конца воронки — «агенты ещё работают», повторный prepare отклонён, findings.json нет', async () => {
+  const { r } = prRepo()
+  const { $ } = fakeEngine({ root: r.dir, manualClock: true, agents: agentsWith(() => 'silent') })
+  await routePr($, 7, 'return')
+  await prepare($, 7, 'review', [])
+  await assert.rejects(collect($, 7, 'funnel'), /агенты ещё работают/)
+  await assert.rejects(prepare($, 7, 'review', []), /агенты PR 7 уже работают/)
+  assert.equal(existsSync(join(r.dir, '.review-kit/run/7/findings.json')), false)
+})
+
+test('перезагрузка посреди воронки: abandonFunnels → сообщение «прерваны», review_collect — ошибка «прерваны»; без запуска — «не запускалась»', async () => {
+  const { r } = prRepo()
+  const { $, submitted, fireTimers } = fakeEngine({ root: r.dir, manualClock: true })
+  await routePr($, 7, 'return')
+  await assert.rejects(collect($, 7, 'fix-check'), /воронка fix-check не запускалась/)
+  mkdirSync(join(r.dir, '.review-kit/run/7/fix-check'), { recursive: true })
+  writeFileSync(join(r.dir, '.review-kit/run/7/fix-check/running.json'), '{}')
+  await abandonFunnels($)
+  fireTimers()
+  assert.ok(submitted.includes('review-kit: агенты PR 7 (fix-check) прерваны перезагрузкой — вызови review_collect с pr 7 и id "fix-check".'))
+  await assert.rejects(collect($, 7, 'fix-check'), /агенты прерваны перезагрузкой мода или сессии/)
+})
+
+test('разбор: D не ответил дважды — review_collect «агент D не ответил — разбор не состоялся»', async () => {
+  const setup = prRepo({ number: 8, author: 'alice' })
+  const { reviews, threads } = ownWithComment(setup.head)
+  useProviderForTests(fakeProvider({ me: 'alice', pulls: [{ ...setup.pull, number: 8 }], reviews: { 8: reviews }, threads: { 8: { threads, general: [] } } }))
+  const { $, submitted, spawned } = fakeEngine({ root: setup.r.dir, manualClock: true, agents: agentsWith(() => ({ answer: '', reason: 'error' })) })
+  await routePr($, 8, 'return', 'feedback')
+  assert.deepEqual((await prepare($, 8, 'feedback', [])).started, ['triage'])
+  await until(() => submitted.some(text => text.startsWith('review-kit: агенты PR 8 закончили (triage)')))
+  assert.equal(spawned.length, 2)
+  await assert.rejects(collect($, 8, 'triage'), /агент D не ответил — разбор не состоялся/)
 })

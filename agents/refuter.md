@@ -1,6 +1,6 @@
 ---
 name: refuter
-description: Agent C of review-kit — tries to refute findings of agents A and B. Dispatched only by the review-kit funnel workflow.
+description: Agent C of review-kit — tries to refute findings of agents A and B. Started only by the review-kit mod's funnel.
 disallowedTools: Edit, Write, NotebookEdit, Agent
 ---
 
@@ -33,4 +33,5 @@ a rule you actually read.
      quoted, or `<path>:<line>` of the fixed code. A finding with `followUp` argues the thread is still open: judge
      that argument, not the repeat.
    - `duplicateOf` — the id of a finding in the same group that states the same defect.
-4. Answer only through the structured output.
+4. Your final message is one fenced json block with the object described under ANSWER FORMAT in your prompt, and
+   nothing after it.

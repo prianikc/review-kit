@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { manifestPaths, type GatedAgent } from '../manifest.ts'
+import { MAX_RETURNS, manifestPaths, parseManifest, parseRole, unreadFiles, type GatedAgent } from '../manifest.ts'
 import { projectRoot } from './engine.ts'
 import { activeRun } from './state.ts'
 
@@ -27,4 +27,43 @@ export async function gateLog($: EngineInterface, agent: { pr: number; role: unk
 
 export async function manifestOf($: EngineInterface, agent: GatedAgent): Promise<string[] | undefined> {
   return $.fs.read(`${await gateDir($, agent)}/manifest-${agent.role}.txt`).then(text => manifestPaths(String(text)), () => undefined)
+}
+
+export async function registerGatedAgent($: EngineInterface, agentId: string, prompt: string): Promise<void> {
+  const role = parseRole(prompt)
+  const pr = role ? await activeRun($) : undefined
+  if (!role || pr === undefined) return
+  const manifest = parseManifest(prompt)
+  try {
+    await $.state.set({ ...GATED_AGENT, id: agentId }, { pr, role, read: [], returns: 0, passed: false, ...(manifest ? { manifest } : {}) })
+  } catch (error) {
+    await gateLog($, { pr, role, manifest }, agentId, { role, event: 'hook-error', error: String(error) }).catch(() => undefined)
+  }
+}
+
+export async function gateAnswer($: EngineInterface, agentId: string): Promise<{ returnWith: string } | { pass: true }> {
+  const gated = await readGatedAgent($, agentId)
+  if (!gated || gated.passed) return { pass: true }
+  const key = { ...GATED_AGENT, id: agentId }
+  const manifest = await manifestOf($, gated)
+  if (manifest === undefined) {
+    await $.state.set(key, { ...gated, passed: true })
+    await gateLog($, gated, agentId, { role: gated.role, event: 'no-manifest' })
+    return { pass: true }
+  }
+  const unread = unreadFiles(manifest, gated.read)
+  if (unread.length > 0 && gated.returns < MAX_RETURNS) {
+    await $.state.set(key, { ...gated, returns: gated.returns + 1 })
+    await gateLog($, gated, agentId, { role: gated.role, event: 'returned', unread })
+    return { returnWith: `review-kit: сначала прочитай целиком (Read без offset/limit):\n${unread.join('\n')}\n\nThen give your final answer again in the same format.` }
+  }
+  await $.state.set(key, { ...gated, passed: true })
+  await gateLog($, gated, agentId, { role: gated.role, event: unread.length > 0 ? 'exhausted' : 'passed', ...(unread.length > 0 ? { unread } : {}) })
+  return { pass: true }
+}
+
+export async function gateStopped($: EngineInterface, agentId: string): Promise<void> {
+  const gated = await readGatedAgent($, agentId)
+  if (!gated || gated.passed) return
+  await gateLog($, gated, agentId, { role: gated.role, event: 'stopped', unread: unreadFiles((await manifestOf($, gated)) ?? [], gated.read) })
 }
