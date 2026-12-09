@@ -51,6 +51,10 @@ export function isFunnelAgent(agentId: string): boolean {
   return ours.has(agentId)
 }
 
+export function anyFunnelRunning(): boolean {
+  return live.size > 0
+}
+
 export function funnelRunning(out: string): boolean {
   return live.has(out)
 }
