@@ -1,12 +1,12 @@
 import { update, type Register, type EngineInterface } from 'claude-code'
-import type { GatedAgent } from './manifest.ts'
+import { parseRole, type GatedAgent } from './manifest.ts'
 import type { ExplicitVerdict } from './run/review.ts'
 import { projectRoot } from './kit/engine.ts'
 import { activeRun, runFacts, READ_ONLY_SCENARIOS, finishRun } from './kit/state.ts'
 import { SETTINGS } from './kit/forge.ts'
 import { backgroundReview, reviewWorktreesAnswer } from './kit/worktrees.ts'
 import { type PrepareKind, type FunnelId, prepare, collect, prepareGuide } from './kit/prepare.ts'
-import { abandonFunnels, isFunnelAgent, settleTurn } from './kit/funnel.ts'
+import { abandonFunnels, anyFunnelRunning, isFunnelAgent, settleTurn } from './kit/funnel.ts'
 import { publishReview, publishReplies, commitPush } from './kit/publish.ts'
 import { finishReview } from './kit/finish.ts'
 import { parsePrArgs, routePr, startConflict } from './kit/start.ts'
@@ -116,7 +116,14 @@ export const register: Register = (on, options) => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  for (const agent of AGENT_TYPES) on('agent.offer', { agent }, () => ({ isOffered: false }))
+  // Типы воронки видны движку только пока воронка жива: возобновить завершённого агента (session.send) можно лишь для предлагаемого типа.
+  for (const agent of AGENT_TYPES) on('agent.offer', { agent }, () => ({ isOffered: anyFunnelRunning() })).catch(($, e, next) => (next.called ? next(e) : { isOffered: false }))
+
+  // Пока типы предлагаются, модель не запускает их сама: допускается только запуск воронки (заголовок review-kit-role в промпте).
+  on('agent.spawn', async ($, e, next) => {
+    if (!AGENT_TYPES.includes(e.subagentType)) return next(e)
+    return parseRole(e.prompt) && anyFunnelRunning() ? next(e) : { deny: 'review-kit: агентов воронки запускает только мод' }
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: GUARD_FAILED }))
 
   on('command.run', { command: 'pr' }, async ($, e) => {
     const args = parsePrArgs(String(e.args ?? ''))
