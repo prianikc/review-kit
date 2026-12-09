@@ -48,6 +48,20 @@ export async function adoptRun($: EngineInterface, pr: number): Promise<void> {
   await $.state.set(RUN, { pr, status: 'active', isOwn: context.isOwn ?? false, state: context.state ?? 'open', head: context.head ?? '', scenario: context.scenario ?? 'review' })
 }
 
+const LOGS_KEPT = 10
+
+// Копирует файлы trace и gate прогона в .review-kit/logs/pr-<N>-<время>/ — папка прогона удаляется, логи для отладки остаются.
+export async function archiveLogs($: EngineInterface, pr: number): Promise<void> {
+  const dir = await runDir($, pr)
+  const found = (await runner($)(['find', dir, '-type', 'f', '(', '-name', 'trace-*.jsonl', '-o', '-name', 'gate-*.jsonl', ')'])).stdout.split('\n').filter(Boolean)
+  if (found.length === 0) return
+  const logs = `${await projectRoot($)}/.review-kit/logs`
+  const target = `${logs}/pr-${pr}-${new Date().toISOString().replace(/[:.]/g, '-')}`
+  for (const path of found) await $.fs.write(`${target}/${path.slice(dir.length + 1).replace(/\//g, '-')}`, String(await $.fs.read(path)))
+  const old = (await runner($)(['ls', '-1', logs])).stdout.split('\n').filter(Boolean).sort().slice(0, -LOGS_KEPT)
+  if (old.length) await runner($)(['rm', '-rf', ...old.map(name => `${logs}/${name}`)])
+}
+
 export async function deleteRunDir($: EngineInterface, pr: number): Promise<void> {
   if (Number.isInteger(pr) && pr > 0) await runner($)(['rm', '-rf', await runDir($, pr)])
 }
@@ -91,6 +105,7 @@ export function parseSaved(text: string): { head?: string; headRef?: string; sce
 
 export async function finishRun($: EngineInterface, pr: number, status: 'done' | 'aborted'): Promise<void> {
   await $.state.set(RUN, { pr, status, isOwn: false, state: 'closed', head: '' })
+  await archiveLogs($, pr).catch(error => $.ui.log(`review-kit: логи прогона не сохранены: ${String(error)}`))
   await deleteRunDir($, pr)
 }
 
