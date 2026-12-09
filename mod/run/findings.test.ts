@@ -188,3 +188,17 @@ test('finishTriage: класс todo принимается, класс пере�
   assert.equal(finishTriage(answers, [{ id: 'a' }])[0].class, 'todo')
   assert.equal(finishTriage({ items: [{ id: 'a', class: 'answered', reason: 'r' }] }, [{ id: 'a' }])[0].class, 'question')
 })
+
+test('роль не прошла gate: её находки — отдельным блоком ungated, итог incomplete', () => {
+  const ungated = [{ ...finding(), id: 'A-1', role: 'correctness' }]
+  const result = collectFindings({ ...base, raw: raw([], [], { failed: ['correctness'], refuter: 'skipped', ungated }) })
+  assert.equal(result.incomplete, true)
+  assert.deepEqual(result.ungated.map(item => item.id), ['A-1'])
+  assert.equal(result.findings.length, 0)
+})
+
+test('все роли и refuter ответили → incomplete false, ungated пуст', () => {
+  const result = collectFindings({ ...base, raw: raw([], []) })
+  assert.equal(result.incomplete, false)
+  assert.deepEqual(result.ungated, [])
+})

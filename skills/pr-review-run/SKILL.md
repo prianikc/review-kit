@@ -33,13 +33,16 @@ No `context.json` → tell the user to run `/pr <N> review` and stop.
 The guide was shown in section 1; do not repeat it.
 
 `findings.json` holds `findings` (confirmed), `belowBar` (confirmed, below the bar), `unconfirmed` (refuted or dropped by
-a check; `mark` says why, `evidence` has C's argument), `dropped` (ids with reasons), `notChecked` and `discussion` — the
+a check; `mark` says why, `evidence` has C's argument), `dropped` (ids with reasons), `ungated` (findings of an agent whose answer the read gate rejected — unchecked candidates, never confirmed), `incomplete` (true when an agent or C did not pass), `notChecked` and `discussion` — the
 PR's threads before this run (`threads`: `id`, `place`, `status`, `last` — whose word is last, `opener` — who opened it,
 `lastAuthorReply`), `open` — ids of the open threads, `others` — open threads opened by other reviewers or bots (`id`,
 `place`, `replied`, `findings` — ids of findings of any group that refer to it), `questions` — questions with no answer. Every finding has `thread` (`T<n>` or `null`); a
 follow-up to a thread also has `followUp`. In Russian, in this order:
 1. `Вердикт: <verdict>` with one line of reason, from `findings`: Changes requested if any blocking
    finding (including a follow-up to an earlier thread), Approved with comments if only non-blocking, Approved if none.
+   When `incomplete` is true the verdict is never Approved or Approved with comments: write `Вердикт: Не завершено`
+   (Changes requested stays if a blocking finding exists) and name the roles that did not pass (`notChecked`), e.g.
+   «угол correctness не проверен». Never offer to approve the PR on such a run.
    Threads never decide the verdict by themselves: an open thread — ours or another reviewer's — that the code still
    does not fix comes back from the agents as a follow-up finding, with the level the agents gave it on the kit's
    scale; another reviewer's thread blocks only through such a finding.
@@ -52,7 +55,10 @@ follow-up to a thread also has `followUp`. In Russian, in this order:
    автора> · <→ <findings ids> | находки нет — агенты сочли закрытым или пропустили>`; left out when `others` is empty.
 4. «Подтверждено, ниже порога» — each of `belowBar` in the same form plus `<confidence>%`.
 5. «Не подтверждено» — each of `unconfirmed` in the same form plus the reason: «опровергнуто: <evidence>» or the `mark`.
-6. «Не проверялось» — every `notChecked` entry, duplicates from `dropped` as «<id> — дубль <id>», and, when `baseFallback`
+6. «Не прошли gate» — each of `ungated` in the form of «Подтверждённые» (`<id> · <role> · <file>:<line>` — the problem; its
+   failure scenario), under the line «Агент не прошёл проверку чтения — находки не проверены, их надёжность неизвестна»;
+   left out when `ungated` is empty. They never change the verdict and never go to `review_publish`.
+7. «Не проверялось» — every `notChecked` entry, duplicates from `dropped` as «<id> — дубль <id>», and, when `baseFallback`
    is true, «база ревью взята от main: базовая ветка PR удалена — в diff могут попасть чужие коммиты»; when `baseNote`
    is present, `baseNote` as is. A finding dropped as a repeat of a thread sits in «Не подтверждено» with its `mark`
    («повтор T1, автор ответил: …» or «закрыто в обсуждении»).
