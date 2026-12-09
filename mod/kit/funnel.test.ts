@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { abandonFunnels, isFunnelAgent, runReview, runTriage, settleTurn, startFunnel, type FunnelJob } from './funnel.ts'
 import { fakeEngine, type FakeReply, type FakeTurn } from '../testing/engine.ts'
@@ -220,4 +220,17 @@ test('trace: spawn, turn, gate, send, resume, result пишутся в trace-<р
   assert.deepEqual(rows.map(row => row.event), ['spawn', 'turn', 'resume', 'send', 'turn', 'gate', 'result'])
   assert.equal(rows.find(row => row.event === 'send')?.delivered, true)
   assert.ok(existsSync(join(out, 'trace-refuter.jsonl')))
+})
+
+test('finishRun: trace и gate копируются в .review-kit/logs, папка прогона удаляется', async () => {
+  const { $, root, out } = await setup()
+  writeFileSync(join(out, 'trace-correctness.jsonl'), '{"event":"spawn"}\n')
+  writeFileSync(join(out, 'gate-a1.jsonl'), '{"event":"passed"}\n')
+  const { finishRun } = await import('./state.ts')
+  await finishRun($, 7, 'done')
+  assert.equal(existsSync(join(root, '.review-kit/run/7')), false)
+  const logs = join(root, '.review-kit/logs')
+  const dir = readdirSync(logs)[0] as string
+  assert.match(dir, /^pr-7-/)
+  assert.deepEqual(readdirSync(join(logs, dir)).sort(), ['funnel-gate-a1.jsonl', 'funnel-trace-correctness.jsonl'])
 })
