@@ -13,7 +13,7 @@ const COLOR_ORDER = ['red', 'yellow', 'green']
 const FINISHED_STATES = ['done', 'stopped', 'failed']
 const PERMISSION_PROMPT = 'permission prompt'
 
-export type Verdict = 'changes' | 'comments' | 'approved'
+export type Verdict = 'changes' | 'comments' | 'approved' | 'incomplete'
 
 export interface ReviewResult {
   verdict: Verdict
@@ -21,23 +21,23 @@ export interface ReviewResult {
   nonBlocking: number
 }
 
-export const VERDICT_COLOR: Record<Verdict, string> = { changes: 'red', comments: 'yellow', approved: 'green' }
+export const VERDICT_COLOR: Record<Verdict, string> = { changes: 'red', comments: 'yellow', approved: 'green', incomplete: 'yellow' }
 
 export interface BackgroundMarker {
   pr: number
   mainSessionId: string
 }
 
-export function verdictOf(findings: Array<{ severity: string }>): ReviewResult {
+export function verdictOf(findings: Array<{ severity: string }>, incomplete = false): ReviewResult {
   const blocking = findings.filter(finding => finding.severity === 'blocking').length
   const nonBlocking = findings.length - blocking
-  return { verdict: blocking ? 'changes' : nonBlocking ? 'comments' : 'approved', blocking, nonBlocking }
+  return { verdict: blocking ? 'changes' : incomplete ? 'incomplete' : nonBlocking ? 'comments' : 'approved', blocking, nonBlocking }
 }
 
 export async function writeResult($: EngineInterface, pr: number): Promise<ReviewResult> {
   const dir = await runDir($, pr)
-  const { findings = [] } = await readJson<{ findings?: Array<{ severity: string }> }>($, `${dir}/findings.json`, {})
-  const result = verdictOf(findings)
+  const { findings = [], incomplete = false } = await readJson<{ findings?: Array<{ severity: string }>; incomplete?: boolean }>($, `${dir}/findings.json`, {})
+  const result = verdictOf(findings, incomplete)
   await $.fs.write(`${dir}/result.json`, JSON.stringify(result))
   return result
 }

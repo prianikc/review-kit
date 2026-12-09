@@ -25,7 +25,7 @@ export type FunnelJob = { pr: number; id: FunnelId; out: string; rel: string } &
 
 type TurnEnd = { answer: string; reason: string }
 
-type Outcome = { value: unknown } | { failed: string }
+type Outcome = { value: unknown } | { failed: string; agentId?: string; unread?: string[]; ungated?: unknown }
 
 type Finding = RawFunnel['findings'][number]
 
@@ -62,52 +62,83 @@ function nextTurn(agentId: string): Promise<TurnEnd> {
   return new Promise(resolve => waiters.set(agentId, resolve))
 }
 
-async function send($: EngineInterface, agentId: string, text: string): Promise<boolean> {
-  const sent = await $.session.send({ to: { agentId }, text }).catch(() => ({ isDelivered: false }))
+async function trace($: EngineInterface, a: { out?: string; role: string }, row: Record<string, unknown>): Promise<void> {
+  if (!a.out) return
+  const path = `${a.out}/trace-${a.role}.jsonl`
+  const before = await $.fs.read(path).then(String, () => '')
+  await $.fs.write(path, `${before}${JSON.stringify({ at: new Date().toISOString(), ...row })}\n`).catch(() => undefined)
+}
+
+async function send($: EngineInterface, a: Task, agentId: string, kind: string, text: string): Promise<boolean> {
+  const sent = await $.session.send({ to: { agentId }, text }).catch((error: unknown) => ({ isDelivered: false as const, reason: `исключение: ${String(error)}` }))
+  await trace($, a, { event: 'send', agentId, kind, delivered: sent.isDelivered, ...(sent.isDelivered ? {} : { reason: sent.reason }), text: text.slice(0, 500) })
   return sent.isDelivered
 }
 
-async function attempt($: EngineInterface, a: { pr: number; role: string; prompt: string; schema: Schema; label: string }, timeout: Promise<'timeout'>): Promise<Outcome> {
-  const started = await $.agent.spawn({ subagentType: `review-kit:${a.role}`, prompt: a.prompt, description: `${a.label} · PR ${a.pr}` }).catch((error: unknown) => ({ deny: String(error) }))
-  if (!started.agentId) return { failed: `запуск отклонён: ${started.deny ?? 'нет agentId'}` }
-  const id = started.agentId
-  ours.add(id)
-  await registerGatedAgent($, id, a.prompt)
-  const settle = async (fixes: number): Promise<Outcome> => {
-    const end = await Promise.race([nextTurn(id), timeout])
-    if (end === 'timeout') {
-      waiters.delete(id)
-      await gateStopped($, id)
-      return { failed: TIMEOUT }
-    }
-    if (end.reason !== 'answer') {
-      await gateStopped($, id)
-      return { failed: `ход агента закончился: ${end.reason}` }
-    }
-    const gate = await gateAnswer($, id)
-    if ('returnWith' in gate) return (await send($, id, gate.returnWith)) ? settle(fixes) : { failed: 'возврат gate не доставлен' }
-    const read = readAnswer(a.schema, end.answer)
-    if ('value' in read) return read
-    if (fixes >= FIX_ATTEMPTS) return { failed: `ответ не по схеме: ${read.error}` }
-    const fix = `Your answer is not valid: ${read.error}. Reply again with one \`\`\`json block only, matching ANSWER FORMAT.`
-    return (await send($, id, fix)) ? settle(fixes + 1) : { failed: `ответ не по схеме: ${read.error}` }
+type Task = { out?: string; pr: number; role: string; prompt: string; schema: Schema; label: string }
+
+async function settle($: EngineInterface, a: Task, id: string, fixes: number, timeout: Promise<'timeout'>): Promise<Outcome> {
+  const end = await Promise.race([nextTurn(id), timeout])
+  await trace($, a, end === 'timeout' ? { event: 'timeout', agentId: id } : { event: 'turn', agentId: id, reason: end.reason, answerChars: end.answer.length, fixes })
+  if (end === 'timeout') {
+    waiters.delete(id)
+    await gateStopped($, id)
+    return { failed: TIMEOUT }
   }
-  return settle(0)
+  if (end.reason !== 'answer') {
+    await gateStopped($, id)
+    return { failed: `ход агента закончился: ${end.reason}`, agentId: id }
+  }
+  const gate = await gateAnswer($, id)
+  const read = readAnswer(a.schema, end.answer)
+  await trace($, a, { event: 'gate', agentId: id, result: 'returnWith' in gate ? 'return' : 'pass', ...('returnWith' in gate ? { unread: gate.unread } : {}), schema: 'value' in read ? 'ok' : read.error })
+  if ('returnWith' in gate) {
+    if (await send($, a, id, 'gate', gate.returnWith)) return settle($, a, id, fixes, timeout)
+    return { failed: 'возврат gate не доставлен', agentId: id, unread: gate.unread, ...('value' in read ? { ungated: read.value } : {}) }
+  }
+  if ('value' in read) return read
+  if (fixes >= FIX_ATTEMPTS) return { failed: `ответ не по схеме: ${read.error}`, agentId: id }
+  const fix = `Your answer is not valid: ${read.error}. Reply again with one \`\`\`json block only, matching ANSWER FORMAT.`
+  return (await send($, a, id, 'schema', fix)) ? settle($, a, id, fixes + 1, timeout) : { failed: `ответ не по схеме: ${read.error}`, agentId: id }
 }
 
-export async function runAgent($: EngineInterface, a: { pr: number; role: string; prompt: string; schema: Schema; label: string }): Promise<Outcome> {
+async function start($: EngineInterface, a: Task): Promise<{ id: string } | { failed: string }> {
+  const started = await $.agent.spawn({ subagentType: `review-kit:${a.role}`, prompt: a.prompt, description: `${a.label} · PR ${a.pr}` }).catch((error: unknown) => ({ deny: String(error), agentId: undefined }))
+  if (!started.agentId) {
+    await trace($, a, { event: 'spawn-denied', reason: 'deny' in started ? started.deny : 'нет agentId' })
+    return { failed: `запуск отклонён: ${'deny' in started ? started.deny : 'нет agentId'}` }
+  }
+  ours.add(started.agentId)
+  await trace($, a, { event: 'spawn', agentId: started.agentId, subagentType: a.role, promptChars: a.prompt.length })
+  await registerGatedAgent($, started.agentId, a.prompt)
+  return { id: started.agentId }
+}
+
+function resumeText(failed: Extract<Outcome, { failed: string }>): string {
+  const unread = failed.unread?.length ? `\nThese manifest files are still unread — Read each whole (no offset/limit) FIRST:\n${failed.unread.join('\n')}` : ''
+  return `review-kit: your previous answer was not accepted (${failed.failed}).${unread}\nContinue from where you stopped — do not start over and do not re-read what you already read. Then give the final answer again in the same format.`
+}
+
+export async function runAgent($: EngineInterface, a: Task): Promise<Outcome> {
   const fire: { now?: () => void } = {}
   const timeout = new Promise<'timeout'>(resolve => {
     fire.now = () => resolve('timeout')
   })
   const timer = $.clock.after(AGENT_TIMEOUT_MIN * 60_000, () => fire.now?.())
-  const tries = async (left: number, reasons: string[]): Promise<Outcome> => {
-    const outcome = await attempt($, a, timeout)
-    if ('value' in outcome || outcome.failed === TIMEOUT) return 'value' in outcome ? outcome : { failed: [...reasons, outcome.failed].join('; ') }
-    return left > 1 ? tries(left - 1, [...reasons, outcome.failed]) : { failed: [...reasons, outcome.failed].join('; ') }
+  const spawned = async (left: number, reasons: string[]): Promise<Outcome> => {
+    const started = await start($, a)
+    if ('id' in started) return settle($, a, started.id, 0, timeout)
+    return left > 1 ? spawned(left - 1, [...reasons, started.failed]) : { failed: [...reasons, started.failed].join('; ') }
   }
   try {
-    return await tries(SPAWN_ATTEMPTS, [])
+    const first = await spawned(SPAWN_ATTEMPTS, [])
+    if ('value' in first || !first.agentId || first.failed === TIMEOUT) await trace($, a, { event: 'result', ok: 'value' in first, ...('value' in first ? {} : { failed: first.failed }) })
+    if ('value' in first || first.failed === TIMEOUT || !first.agentId) return first
+    await trace($, a, { event: 'resume', agentId: first.agentId, failed: first.failed, unread: first.unread })
+    if (!(await send($, a, first.agentId, 'resume', resumeText(first)))) return first
+    const second = await settle($, a, first.agentId, FIX_ATTEMPTS, timeout)
+    await trace($, a, { event: 'result', agentId: first.agentId, ok: 'value' in second, ...('value' in second ? {} : { failed: second.failed }) })
+    return 'value' in second ? second : { ...second, failed: `${first.failed}; повтор: ${second.failed}`, ...(second.unread || first.unread ? { unread: second.unread ?? first.unread } : {}), ...(second.ungated || first.ungated ? { ungated: second.ungated ?? first.ungated } : {}) }
   } finally {
     timer.cancel()
   }
@@ -142,22 +173,23 @@ function failedLog($: EngineInterface, role: string, outcome: Outcome): void {
 }
 
 export async function runReview($: EngineInterface, job: FunnelJob & { roles: string[] }): Promise<RawFunnel> {
-  const answers = await Promise.all(job.roles.map(role => runAgent($, { pr: job.pr, role, prompt: `${header(job, role)}\n\n${answerFormat(FINDINGS)}`, schema: FINDINGS, label: `${PREFIX[role]} ${role}` })))
+  const answers = await Promise.all(job.roles.map(role => runAgent($, { out: job.out, pr: job.pr, role, prompt: `${header(job, role)}\n\n${answerFormat(FINDINGS)}`, schema: FINDINGS, label: `${PREFIX[role]} ${role}` })))
   answers.forEach((outcome, index) => failedLog($, job.roles[index] as string, outcome))
   const values = answers.map(outcome => ('value' in outcome ? (outcome.value as { findings: Array<Record<string, unknown>>; notChecked: string[] }) : undefined))
   const failed = job.roles.filter((_, index) => !values[index])
   const findings = values.flatMap((value, index) => (value ? tagged(job.roles[index] as string, value.findings) : []))
   const notChecked = [...new Set(values.flatMap(value => value?.notChecked ?? []))]
-  if (findings.length === 0) return { findings, verdicts: [], refuter: 'skipped', failed, roles: job.roles, notChecked }
-  const verdict = await runAgent($, { pr: job.pr, role: 'refuter', prompt: refuterPrompt(job, findings), schema: VERDICTS, label: 'C refuter' })
+  const ungated = answers.flatMap((outcome, index) => ('failed' in outcome && outcome.ungated ? tagged(job.roles[index] as string, (outcome.ungated as { findings: Array<Record<string, unknown>> }).findings) : []))
+  if (findings.length === 0) return { findings, verdicts: [], refuter: 'skipped', failed, roles: job.roles, notChecked, ungated }
+  const verdict = await runAgent($, { out: job.out, pr: job.pr, role: 'refuter', prompt: refuterPrompt(job, findings), schema: VERDICTS, label: 'C refuter' })
   if ('failed' in verdict) $.ui.log(`review-kit: агент C не ответил дважды (${verdict.failed}) — все находки пойдут как «не удалось проверить»`)
   const verdicts = 'value' in verdict ? (verdict.value as { verdicts: Array<Record<string, unknown>> }).verdicts : []
-  return { findings, verdicts, refuter: 'value' in verdict ? 'ok' : 'failed', failed, roles: job.roles, notChecked }
+  return { findings, verdicts, refuter: 'value' in verdict ? 'ok' : 'failed', failed, roles: job.roles, notChecked, ungated }
 }
 
 export async function runTriage($: EngineInterface, job: FunnelJob & { ids: string[] }): Promise<{ items: unknown[]; failed: string[] }> {
   const prompt = `${header(job, 'triage')}\n\nРазбери каждый пункт раздела ITEMS входа по своей инструкции.\n\n${answerFormat(TRIAGE)}`
-  const outcome = await runAgent($, { pr: job.pr, role: 'triage', prompt, schema: TRIAGE, label: 'D triage' })
+  const outcome = await runAgent($, { out: job.out, pr: job.pr, role: 'triage', prompt, schema: TRIAGE, label: 'D triage' })
   failedLog($, 'triage', outcome)
   return 'value' in outcome ? { items: (outcome.value as { items: unknown[] }).items, failed: [] } : { items: [], failed: ['triage'] }
 }

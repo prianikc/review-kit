@@ -331,6 +331,6 @@ test('разбор: D не ответил дважды — review_collect «аг
   await routePr($, 8, 'return', 'feedback')
   assert.deepEqual((await prepare($, 8, 'feedback', [])).started, ['triage'])
   await until(() => submitted.some(text => text.startsWith('review-kit: агенты PR 8 закончили (triage)')))
-  assert.equal(spawned.length, 2)
+  assert.equal(spawned.length, 1)
   await assert.rejects(collect($, 8, 'triage'), /агент D не ответил — разбор не состоялся/)
 })

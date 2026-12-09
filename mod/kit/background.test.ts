@@ -183,3 +183,9 @@ test('после воронки: /color откладывается на пото
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(engine.commands, [{ command: 'color', args: 'green' }])
 })
+
+test('вердикт: роль не прошла gate → incomplete, а не approved; блокирующая сильнее', () => {
+  assert.deepEqual(verdictOf([], true), { verdict: 'incomplete', blocking: 0, nonBlocking: 0 })
+  assert.deepEqual(verdictOf([{ severity: 'non-blocking' }], true), { verdict: 'incomplete', blocking: 0, nonBlocking: 1 })
+  assert.equal(verdictOf([{ severity: 'blocking' }], true).verdict, 'changes')
+})

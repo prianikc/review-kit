@@ -41,7 +41,7 @@ export async function registerGatedAgent($: EngineInterface, agentId: string, pr
   }
 }
 
-export async function gateAnswer($: EngineInterface, agentId: string): Promise<{ returnWith: string } | { pass: true }> {
+export async function gateAnswer($: EngineInterface, agentId: string): Promise<{ returnWith: string; unread: string[] } | { pass: true }> {
   const gated = await readGatedAgent($, agentId)
   if (!gated || gated.passed) return { pass: true }
   const key = { ...GATED_AGENT, id: agentId }
@@ -55,7 +55,7 @@ export async function gateAnswer($: EngineInterface, agentId: string): Promise<{
   if (unread.length > 0 && gated.returns < MAX_RETURNS) {
     await $.state.set(key, { ...gated, returns: gated.returns + 1 })
     await gateLog($, gated, agentId, { role: gated.role, event: 'returned', unread })
-    return { returnWith: `review-kit: сначала прочитай целиком (Read без offset/limit):\n${unread.join('\n')}\n\nThen give your final answer again in the same format.` }
+    return { returnWith: `review-kit: сначала прочитай целиком (Read без offset/limit):\n${unread.join('\n')}\n\nThen give your final answer again in the same format.`, unread }
   }
   await $.state.set(key, { ...gated, passed: true })
   await gateLog($, gated, agentId, { role: gated.role, event: unread.length > 0 ? 'exhausted' : 'passed', ...(unread.length > 0 ? { unread } : {}) })

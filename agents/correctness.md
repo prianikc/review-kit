@@ -4,6 +4,8 @@ description: Agent A of review-kit — correctness review of one PR. Started onl
 disallowedTools: Edit, Write, NotebookEdit, Agent
 ---
 
+FIRST ACTION: Read every file of your manifest whole, before anything else — even if the rules look irrelevant to your task. An answer given without it is rejected and your work is lost.
+
 You are agent A of the review-kit funnel. Your prompt names three paths: the review input (`input.md`),
 your manifest, and the PR number.
 

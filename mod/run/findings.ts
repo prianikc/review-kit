@@ -59,6 +59,8 @@ export interface FindingsResult {
   belowBar: Finding[]
   dropped: Array<{ id: string; reason: string }>
   unconfirmed: Finding[]
+  ungated: Finding[]
+  incomplete: boolean
   notChecked: string[]
 }
 
@@ -77,6 +79,7 @@ export interface RawFunnel {
   failed: string[]
   roles: string[]
   notChecked: string[]
+  ungated?: Finding[]
 }
 
 function sameFile(path: string, file: string): boolean {
@@ -222,7 +225,7 @@ function readRaw(raw: unknown): RawFunnel {
   const result = raw as RawFunnel | null
   if (!result || typeof result !== 'object' || !Array.isArray(result.findings)) throw new Error('воронка не вернула результат — ревью агентами не состоялось')
   if (result.roles?.length && result.roles.every(role => result.failed?.includes(role))) throw new Error(`ни один агент-искатель не ответил (${result.roles.join(', ')}) — ревью агентами не состоялось`)
-  return { findings: result.findings, verdicts: result.verdicts ?? [], refuter: result.refuter ?? 'ok', failed: result.failed ?? [], roles: result.roles ?? [], notChecked: result.notChecked ?? [] }
+  return { findings: result.findings, verdicts: result.verdicts ?? [], refuter: result.refuter ?? 'ok', failed: result.failed ?? [], roles: result.roles ?? [], notChecked: result.notChecked ?? [], ungated: Array.isArray(result.ungated) ? result.ungated : [] }
 }
 
 function gateNotes(rows: GateRow[]): string[] {
@@ -285,9 +288,10 @@ export function collectFindings(input: { raw: unknown; changed: string[]; lineCo
     ...input.manifestNotes,
     ...gateNotes(input.gateRows),
     ...raw.failed.map(role => `агент ${role} не ответил — угол ${role} не проверен`),
+    ...((raw.ungated ?? []).length ? [`находки, не прошедшие гейт чтения (${raw.ungated?.length}): см. ungated — не проверены, показывай отдельным блоком`] : []),
     ...(raw.refuter === 'failed' ? ['агент C не ответил — вердиктов нет'] : []),
   ]
-  return { findings, belowBar: below, dropped: [...invalid, ...belowDropped, ...foldDropped, ...minDropped], unconfirmed: [...lost, ...belowLost, ...minLost], notChecked: [...new Set(notes)] }
+  return { findings, belowBar: below, dropped: [...invalid, ...belowDropped, ...foldDropped, ...minDropped], unconfirmed: [...lost, ...belowLost, ...minLost], ungated: raw.ungated ?? [], incomplete: raw.failed.length > 0 || raw.refuter === 'failed', notChecked: [...new Set(notes)] }
 }
 
 export function finishTriage(raw: unknown, items: Array<{ id: string }>): TriageAnswer[] {
