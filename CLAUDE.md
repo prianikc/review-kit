@@ -64,7 +64,8 @@ POSIX (Linux, macOS, WSL), git ≥ 2.38, Node 24. Версия — `version` в 
 - Имена разделов «Finish», «Directly» и «step 6» — часть контракта, не переименовываются.
 - Файлы прогона, которые расширение читает (контракт, менять только с мажорной версией): `session.json` (`status:
   "active"` — прогон жив), `context.json` (`base`, `head`, `isOwn`, `state`), `findings.json` (`findings`, `belowBar`,
-  `unconfirmed`), `texts.json` (`comments`), `hotspots.json` (`items`).
+  `unconfirmed`, `deferred` — отложенные автором; отклонил ли пользователь отсрочку, видно по комментарию для неё в
+  `texts.json`), `texts.json` (`comments`), `hotspots.json` (`items`).
 
 ## Соглашения
 

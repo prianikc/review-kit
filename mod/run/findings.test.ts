@@ -173,6 +173,34 @@ test('fix-check (repeats: false): ответ в треде находку не �
   assert.deepEqual(result.findings.map(f => f.id), ['A-1'])
 })
 
+test('отсрочка автора → deferred, не в findings; новая блокирующая остаётся', () => {
+  const later = finding({ id: 'A-1', thread: 'T2', deferral: 'сделаем позже, оставил TODO' })
+  const fresh = finding({ id: 'A-2', line: 6 })
+  const result = collectFindings({ ...base, threads: THREADS, raw: raw([later, fresh], ['A-1', 'A-2'].map(confirmed)) })
+  assert.deepEqual(result.deferred.map(f => [f.id, f.thread, f.severity]), [['A-1', 'T2', 'blocking']])
+  assert.deepEqual(result.findings.map(f => f.id), ['A-2'])
+  assert.deepEqual(result.unconfirmed, [])
+  assert.deepEqual(reviewPool(result).map(f => [f.id, f.mark ?? '']), [['A-2', ''], ['A-1', 'автор отложил']])
+})
+
+test('отсрочка без ответа автора или без треда не засчитывается', () => {
+  const result = collectFindings({ ...base, threads: THREADS, raw: raw([finding({ thread: 'T1', deferral: 'позже' }), finding({ id: 'A-2', line: 6, deferral: 'позже' })], ['A-1', 'A-2'].map(confirmed)) })
+  assert.deepEqual(result.findings.map(f => f.id), ['A-1', 'A-2'])
+  assert.deepEqual(result.deferred, [])
+})
+
+test('дубль без отсрочки сильнее — отсрочка переходит к нему', () => {
+  const later = finding({ id: 'A-1', thread: 'T2', deferral: 'позже' })
+  const twin = finding({ id: 'B-1', role: 'quality' })
+  const result = collectFindings({ ...base, threads: THREADS, raw: raw([later, twin], [{ ...confirmed('A-1'), confidence: 80 }, { ...confirmed('B-1'), duplicateOf: 'A-1' }]) })
+  assert.deepEqual([result.findings.length, result.deferred.map(f => [f.id, f.thread, f.deferral])], [0, [['B-1', 'T2', 'позже']]])
+})
+
+test('fix-check (repeats: false): отсрочка находку не снимает', () => {
+  const result = collectFindings({ ...base, threads: THREADS, repeats: false, raw: raw([finding({ thread: 'T2', deferral: 'позже' })], [confirmed('A-1')]) })
+  assert.deepEqual([result.findings.map(f => f.id), result.deferred], [['A-1'], []])
+})
+
 test('C: closed с тредом → «закрыто в обсуждении»; без известного треда — cannot-refute', () => {
   const result = collectFindings({ ...base, threads: THREADS, raw: raw([finding(), finding({ id: 'A-2', severity: 'blocking' })], [
     { id: 'A-1', verdict: 'closed', thread: 'T2', evidence: 'автор вынес в #205' },

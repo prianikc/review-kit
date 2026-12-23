@@ -3,6 +3,7 @@ import type { DiscussionThread } from './discussion.ts'
 
 const VERDICTS = ['refuted', 'confirmed', 'cannot-refute', 'closed']
 const REPLY_LIMIT = 200
+const DEFERRED_MARK = 'автор отложил'
 const GATE_FAILURES = ['exhausted', 'stopped', 'hook-error', 'no-manifest']
 const EVIDENCE = /(?:^|[\s(`"'])([\p{L}\p{N}_./@-]+):(\d+)(?:-\d+)?/u
 const SEVERITY_RANK: Record<Severity, number> = { blocking: 2, 'non-blocking': 1 }
@@ -37,6 +38,7 @@ export interface Finding {
   thread?: string | null
   authorReply?: string
   followUp?: string
+  deferral?: string
 }
 
 export interface ThresholdRow {
@@ -59,6 +61,7 @@ export interface FindingsResult {
   belowBar: Finding[]
   dropped: Array<{ id: string; reason: string }>
   unconfirmed: Finding[]
+  deferred: Finding[]
   ungated: Finding[]
   incomplete: boolean
   notChecked: string[]
@@ -169,6 +172,15 @@ function withoutDuplicate({ duplicateOf: _duplicate, ...item }: Finding): Findin
   return item
 }
 
+function isDeferred(item: Finding, threads: Map<string, DiscussionThread>): boolean {
+  return Boolean(item.thread && item.deferral?.trim() && (item.authorReply?.trim() || threads.get(item.thread)?.lastAuthorReply))
+}
+
+function inheritedDeferral(keep: Finding, lose: Finding): Partial<Finding> {
+  if (keep.deferral || !lose.deferral || (keep.thread && keep.thread !== lose.thread)) return {}
+  return { thread: lose.thread, deferral: lose.deferral, ...(lose.authorReply ? { authorReply: lose.authorReply } : {}), ...(lose.followUp && !keep.followUp ? { followUp: lose.followUp } : {}) }
+}
+
 function foldDuplicates(kept: Finding[], below: Finding[]): [Finding[], Finding[], Array<{ id: string; reason: string }>] {
   const survivors = new Map<string, [Finding, number]>([...kept.map(item => [item.id, [item, 1]] as [string, [Finding, number]]), ...below.map(item => [item.id, [item, 0]] as [string, [Finding, number]])])
   const merged = new Map(survivors)
@@ -181,7 +193,7 @@ function foldDuplicates(kept: Finding[], below: Finding[]): [Finding[], Finding[
     if (!target || item.duplicateOf === id || target[0].file !== item.file) continue
     const [keep, keepBucket, lose] = stronger(item, bucket, target[0], target[1]) ? [item, bucket, target[0]] : [target[0], target[1], item]
     const lines = [...new Set([...(keep.lines ?? [keep.line]), ...(lose.lines ?? [lose.line])])].sort((a, b) => a - b)
-    merged.set(keep.id, [{ ...keep, lines, line: lines[0] }, keepBucket])
+    merged.set(keep.id, [{ ...keep, ...inheritedDeferral(keep, lose), lines, line: lines[0] }, keepBucket])
     merged.delete(lose.id)
     dropped.push({ id: lose.id, reason: `duplicate-of:${keep.id}` })
   }
@@ -199,8 +211,8 @@ function clipReply(text: string): string {
   return flat.length > REPLY_LIMIT ? `${flat.slice(0, REPLY_LIMIT - 1)}…` : flat
 }
 
-export function reviewPool(result: Pick<FindingsResult, 'findings' | 'belowBar'> & { unconfirmed?: Finding[] }): Finding[] {
-  return [...result.findings, ...result.belowBar.map(item => ({ ...item, mark: item.mark ?? 'ниже порога' })), ...(result.unconfirmed ?? [])]
+export function reviewPool(result: Pick<FindingsResult, 'findings' | 'belowBar'> & { unconfirmed?: Finding[]; deferred?: Finding[] }): Finding[] {
+  return [...result.findings, ...result.belowBar.map(item => ({ ...item, mark: item.mark ?? 'ниже порога' })), ...(result.unconfirmed ?? []), ...(result.deferred ?? []).map(item => ({ ...item, mark: DEFERRED_MARK }))]
 }
 
 function applyThreshold(items: Finding[], table: ThresholdRow[]): [Finding[], Finding[], Array<{ id: string; reason: string }>, Finding[]] {
@@ -265,7 +277,7 @@ export function collectFindings(input: { raw: unknown; changed: string[]; lineCo
       delete item.evidence
     }
     const reply = item.thread ? item.authorReply?.trim() || threads.get(item.thread)?.lastAuthorReply : undefined
-    if ((input.repeats ?? true) && item.thread && reply && !item.followUp?.trim()) {
+    if ((input.repeats ?? true) && item.thread && reply && !item.followUp?.trim() && !isDeferred(item, threads)) {
       lose(item, `repeat:${item.thread}`, `повтор ${item.thread}, автор ответил: ${clipReply(reply)}`)
       continue
     }
@@ -278,7 +290,10 @@ export function collectFindings(input: { raw: unknown; changed: string[]; lineCo
   const [passed, passedBelow, belowDropped, belowLost] = applyThreshold(valid, input.table)
   const [folded, below, foldDropped] = foldDuplicates(passed, passedBelow)
   const floor = input.minSeverity ? SEVERITY_RANK[input.minSeverity] : 0
-  const findings = folded.filter(item => SEVERITY_RANK[item.severity] >= floor)
+  const passing = folded.filter(item => SEVERITY_RANK[item.severity] >= floor)
+  const later = (item: Finding) => (input.repeats ?? true) && isDeferred(item, threads)
+  const findings = passing.filter(item => !later(item))
+  const deferred = passing.filter(later)
   const minDropped = folded.filter(item => SEVERITY_RANK[item.severity] < floor).map(item => ({ id: item.id, reason: `below-${input.minSeverity}` }))
   const minLost = folded.filter(item => SEVERITY_RANK[item.severity] < floor).map(item => unconfirmedOf(item, `below-${input.minSeverity}`))
   const skipped = [...input.skipped.keys()]
@@ -291,7 +306,7 @@ export function collectFindings(input: { raw: unknown; changed: string[]; lineCo
     ...((raw.ungated ?? []).length ? [`находки, не прошедшие гейт чтения (${raw.ungated?.length}): см. ungated — не проверены, показывай отдельным блоком`] : []),
     ...(raw.refuter === 'failed' ? ['агент C не ответил — вердиктов нет'] : []),
   ]
-  return { findings, belowBar: below, dropped: [...invalid, ...belowDropped, ...foldDropped, ...minDropped], unconfirmed: [...lost, ...belowLost, ...minLost], ungated: raw.ungated ?? [], incomplete: raw.failed.length > 0 || raw.refuter === 'failed', notChecked: [...new Set(notes)] }
+  return { findings, belowBar: below, dropped: [...invalid, ...belowDropped, ...foldDropped, ...minDropped], unconfirmed: [...lost, ...belowLost, ...minLost], deferred, ungated: raw.ungated ?? [], incomplete: raw.failed.length > 0 || raw.refuter === 'failed', notChecked: [...new Set(notes)] }
 }
 
 export function finishTriage(raw: unknown, items: Array<{ id: string }>): TriageAnswer[] {

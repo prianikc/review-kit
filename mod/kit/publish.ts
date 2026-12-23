@@ -18,10 +18,11 @@ export async function publishReview($: EngineInterface, { pr, ids, source, verdi
   if (asked && asked !== 'approve' && asked !== 'request-changes') return `not published: неизвестный вердикт ${String(asked)} — approve или request-changes`
   if (!(await $.fs.read(`${dir}/findings.json`).then(() => true, () => false))) return 'not published: в этом прогоне нет результатов агентов (findings.json) — вердикт не из чего считать. Сначала ревью агентами: review_prepare → сообщение мода «агенты закончили» → review_collect'
   const from = source === undefined ? dir : `${dir}/${source}`
-  const stored = await readJson<FindingsResult>($, `${from}/findings.json`, { findings: [], belowBar: [], dropped: [], unconfirmed: [], notChecked: [] })
+  const stored = await readJson<FindingsResult>($, `${from}/findings.json`, { findings: [], belowBar: [], dropped: [], unconfirmed: [], deferred: [], notChecked: [] })
   const findings = source === undefined ? reviewPool(stored) : stored.findings
   const texts = await readJson<Texts>($, `${from}/texts.json`, { comments: {} })
-  const wanted = ids === 'all' ? findings.map(item => item.id) : ids
+  const deferred = new Set(source === undefined ? (stored.deferred ?? []).map(item => item.id) : [])
+  const wanted = ids === 'all' ? findings.map(item => item.id).filter(id => !deferred.has(id)) : ids
   const unknown = wanted.filter(id => !findings.some(item => item.id === id))
   if (unknown.length) return `not published: нет находки: ${unknown.join(', ')}`
   const selected = findings.filter(item => wanted.includes(item.id))

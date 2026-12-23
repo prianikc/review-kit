@@ -47,9 +47,15 @@ your manifest, and the PR number.
    исправлено, автор не ответил». Judge its severity on your own scale (step 6), never take it from the thread's
    wording: another reviewer's comment is blocking only when it falls into one of the five categories. If the author
    points to another PR or commit as the fix, verify it there when it is reachable.
+   A deferral is neither a fix nor a settled thread: the author agrees with the comment but moves the fix out of this
+   PR — a TODO, a ticket, a later checkpoint or PR. While the defect is in the code, report it with `thread`,
+   `authorReply` and `deferral` — the author's words that defer it, verbatim; `followUp` then names the risk of
+   deferring. The user decides whether to accept it. A `[мы]` reply after it that accepts the deferral closes the
+   thread. A refusal or a disagreement is not a deferral. A fix that already exists in another PR or commit is a fix:
+   verify it.
    A finding on the defect of a thread carries `thread` — its id (`T1`, `T2`…). The author's answer to it, in the
    thread or in a general comment, goes verbatim into `authorReply`; a follow-up carries `followUp` — in Russian, why
-   that answer does not close the issue. A finding with `thread` and `authorReply` but no `followUp` is dropped as a
+   that answer does not close the issue. A finding with `thread` and `authorReply` but no `followUp` or `deferral` is dropped as a
    repeat. The intro of DISCUSSION says when this is the user's own PR: the threads are then reviewers' comments on our
    code — a change that does not match the comment or our reply in its thread («ответили одно, сделали другое») is a
    finding with that `thread`.
