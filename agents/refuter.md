@@ -18,6 +18,8 @@ a rule you actually read.
    bot's — is closed when the code at the PR head no longer has the defect, the author's latest reply settles it (in
    the thread or in a general comment), or the thread is resolved. A thread nobody answered and the code did not fix
    is not closed. If the author points to another PR or commit as the fix, verify it there when it is reachable.
+   A finding with `deferral` says the author agreed and postponed the fix: the postponement alone neither closes nor
+   refutes it — judge only whether the defect is at that line. It is `closed` when a later `[мы]` reply accepted it.
 3. One verdict per finding id, never merged:
    - `evidence` — required for `refuted` and `confirmed`: first `<path from the repository root>:<line>` in
      the finding's own file, the line number taken from your own Read of that file (not from the finding,
@@ -30,7 +32,7 @@ a rule you actually read.
      ticket, otherwise it is `non-blocking`. A blocking finding with `rule` stays `blocking` / `rule`;
    - `cannot-refute` — you could not check it;
    - `closed` — closed in thread Tn: the finding repeats a thread of `## DISCUSSION` that is already settled (the code
-     at the PR head no longer has the defect, the author's answer holds, the fix is in another PR or commit you
+     at the PR head no longer has the defect, the author's answer holds — a deferral alone does not, the fix is in another PR or commit you
      checked, or the thread is resolved). Give `thread` — the id — and in `evidence` what closes it: the reply,
      quoted, or `<path>:<line>` of the fixed code. A finding with `followUp` argues the thread is still open: judge
      that argument, not the repeat.

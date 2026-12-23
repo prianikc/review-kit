@@ -48,3 +48,8 @@ test('answerFormat называет блок json и содержит схему
   assert.match(answerFormat(VERDICTS), /"verdicts"/)
   assert.match(answerFormat(VERDICTS), /^## ANSWER FORMAT/)
 })
+
+test('слова отсрочки автора (deferral) сохраняются в находке', () => {
+  const finding = { id: 'x', file: 'a', line: 2, severity: 'blocking', confidence: 90, problem: 'p', thread: 'T1', deferral: 'сделаем позже' }
+  assert.deepEqual(readAnswer(FINDINGS, JSON.stringify({ findings: [finding], notChecked: [] })), { value: { findings: [finding], notChecked: [] } })
+})

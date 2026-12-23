@@ -33,22 +33,28 @@ No `context.json` → tell the user to run `/pr <N> review` and stop.
 The guide was shown in section 1; do not repeat it.
 
 `findings.json` holds `findings` (confirmed), `belowBar` (confirmed, below the bar), `unconfirmed` (refuted or dropped by
-a check; `mark` says why, `evidence` has C's argument), `dropped` (ids with reasons), `ungated` (findings of an agent whose answer the read gate rejected — unchecked candidates, never confirmed), `incomplete` (true when an agent or C did not pass), `notChecked` and `discussion` — the
+a check; `mark` says why, `evidence` has C's argument), `deferred` (confirmed repeats of a thread whose fix the author agreed to but postponed; `deferral` — the author's words), `dropped` (ids with reasons), `ungated` (findings of an agent whose answer the read gate rejected — unchecked candidates, never confirmed), `incomplete` (true when an agent or C did not pass), `notChecked` and `discussion` — the
 PR's threads before this run (`threads`: `id`, `place`, `status`, `last` — whose word is last, `opener` — who opened it,
 `lastAuthorReply`), `open` — ids of the open threads, `others` — open threads opened by other reviewers or bots (`id`,
 `place`, `replied`, `findings` — ids of findings of any group that refer to it), `questions` — questions with no answer. Every finding has `thread` (`T<n>` or `null`); a
-follow-up to a thread also has `followUp`. In Russian, in this order:
+follow-up to a thread also has `followUp`. In Russian, in this order; the very first line, before the sections, separates old from new:
+`Новых находок: <n> · повторов прежних замечаний: <n> · отложено автором: <n>` — `findings` with `thread: null`,
+`findings` with a `thread`, `deferred`.
 1. `Вердикт: <verdict>` with one line of reason, from `findings`: Changes requested if any blocking
    finding (including a follow-up to an earlier thread), Approved with comments if only non-blocking, Approved if none.
    When `incomplete` is true the verdict is never Approved or Approved with comments: write `Вердикт: Не завершено`
    (Changes requested stays if a blocking finding exists) and name the roles that did not pass (`notChecked`), e.g.
    «угол correctness не проверен». Never offer to approve the PR on such a run.
+   `deferred` never counts in the verdict and is never a reason for Changes requested. When it holds a blocking finding,
+   add to the verdict line «без учёта отсрочки по <threads> — решение за вами».
    Threads never decide the verdict by themselves: an open thread — ours or another reviewer's — that the code still
    does not fix comes back from the agents as a follow-up finding, with the level the agents gave it on the kit's
    scale; another reviewer's thread blocks only through such a finding.
 2. `Статус: <status>` from `context.json`.
 3. «Подтверждённые» — each of `findings`: `<id> · <блокирует: <category> | не блокирует>[ · <mark>][ · <thread>] · <file>:<lines>` — the problem; its
    failure scenario or the rule it breaks; with `followUp` also «follow-up к <thread>: <followUp>».
+   Then «Автор отложил» — each of `deferred` in the same form, plus «автор: <deferral>» and «риск: <followUp, else
+   failureScenario>»; left out when `deferred` is empty.
    Then «Обсуждение PR» — the open threads of `discussion.open` as `<id> · <place> · последнее слово: <last>`, the author's
    answers (`lastAuthorReply`, quoted), and every `questions` entry; nothing of that → «обсуждения нет».
    Then «Замечания других ревьюеров» — each of `discussion.others`: `<id> · <place> · <автор ответил | без ответа

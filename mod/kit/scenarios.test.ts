@@ -104,6 +104,20 @@ test('review_publish: устаревший снимок — отказ до во
   assert.equal(provider.published[1].draft.verdict, 'approve')
 })
 
+test('review_publish: отложенное автором не входит в «all», публикуется по явному id', async () => {
+  const { r, provider } = prRepo()
+  const { $ } = fakeEngine({ root: r.dir, answers: ['Да', 'Да'] })
+  await routePr($, 7, 'return')
+  const dir = join(r.dir, '.review-kit/run/7')
+  const finding = { id: 'A-1', role: 'correctness', file: 'b.txt', line: 1, severity: 'blocking', category: 'regression', confidence: 90, problem: 'p', failureScenario: 's', verdict: 'confirmed', thread: 'T1', deferral: 'позже' }
+  writeFileSync(join(dir, 'findings.json'), JSON.stringify({ findings: [], belowBar: [], dropped: [], unconfirmed: [], deferred: [finding], notChecked: [] }))
+  writeFileSync(join(dir, 'texts.json'), JSON.stringify({ comments: { 'A-1': 'откладывать нельзя' } }))
+  assert.match(await publishReview($, { pr: 7, ids: 'all' }), /вердикт Approved\)$/)
+  assert.deepEqual(provider.published[0].draft, { verdict: 'approve', body: '', comments: [] })
+  assert.match(await publishReview($, { pr: 7, ids: ['A-1'] }), /вердикт Changes requested\)/)
+  assert.deepEqual(provider.published[1].draft.comments, [{ path: 'b.txt', line: 1, body: 'откладывать нельзя' }])
+})
+
 test('review_publish из расширения: source вне ext/ — отказ до вопроса; ext/x — спрашивает и публикует summary', async () => {
   const { r, provider } = prRepo()
   const { $, asked } = fakeEngine({ root: r.dir, answers: ['Нет', 'Да'] })

@@ -7,30 +7,44 @@ user-invocable: false
 # pr-publish-run
 
 The report of review-kit:pr-review-run is already shown; `.review-kit/run/<N>/findings.json` holds the findings
-(`findings`, `belowBar`, `unconfirmed`). Ask nothing before the question below.
+(`findings`, `belowBar`, `unconfirmed`) and `deferred` — confirmed repeats of a thread whose fix the author postponed.
+Ask nothing before «Deferrals».
+
+## Deferrals
+
+Every blocking finding of `deferred` needs the user's decision first; none → go to «Publish». AskUserQuestion, one
+question per thread (up to four in a call, the rest in the next call): «Принимаем отсрочку по <thread>? <problem, short>.
+Автор: «<deferral>»» — «Да, принимаем», «Нет, публикуем follow-up». Non-blocking deferred findings are accepted without a
+question. The user already decided it in this conversation → do not ask again.
+- Accepted: the finding is not published, not listed in «Directly» and does not count in the verdict.
+- Rejected: it joins the findings as a follow-up. Its comment says what is wrong and why it cannot wait — the user's
+  reason, else `followUp`. Pass its id to `review_publish` explicitly: "all" leaves it out.
 
 ## Publish
 
 AskUserQuestion «Как публикуем ревью PR <N>?» — when `.review-kit/run/<N>/result.json` exists (`verdict`, `blocking`,
 `nonBlocking`), the question is «Как публикуем ревью PR <N>? <Changes requested | Approved with comments | Approved | Не завершено> ·
-блокирующих <blocking>, остальных <nonBlocking>» (`changes`, `comments`, `approved`, `incomplete`). `incomplete` — an agent or C did not pass the read gate: add «ревью неполное» to the question and do not suggest approving; approve only if the user asks for it explicitly. Options «Сразу», «Не публиковать», then the extensions: every skill among your
+блокирующих <blocking>, остальных <nonBlocking>» (`changes`, `comments`, `approved`, `incomplete`). `result.json` does not count `deferred`: add every rejected deferral to <blocking>, and with at least one the verdict is Changes requested. `incomplete` — an agent or C did not pass the read gate: add «ревью неполное» to the question and do not suggest approving; approve only if the user asks for it explicitly. Options «Сразу», «Одобрить» (not when `incomplete`), «Не публиковать», then the extensions: every skill among your
 skills whose description starts with `review-kit extension: publish — <Name>.` adds the option `<Name>`. At most two,
 the first by skill name in alphabetical order; when more exist, say «Расширения не поместились: <names>» before the
-question. «Не публиковать» → «Finish» with nothing published.
+question. Two extensions and `incomplete` false → five options do not fit: leave
+«Одобрить» out and end the question with «(или напишите «одобрить»)». «Одобрить» → `review_publish` with `ids: []`,
+`verdict: "approve"`, then «Finish». «Не публиковать» → «Finish» with nothing published.
 
 Texts: `.review-kit/run/<N>/texts.json` = `{"comments": {"<id>": "<comment>"}}` — no summary: the review has no general
 comment. In Russian, no failure scenario, no rule quote, no level, no greeting or thanks. A blocking comment — one or two
 short sentences: what is wrong and what to change. A non-blocking comment — one sentence, the text of the future TODO;
 the tool prefixes it with «TODO: » itself, never write the prefix.
 
-An extension option → write `texts.json` with a comment for every finding of the three groups (do not show the drafts in
-chat), then use that skill (Skill tool) for PR <N>. This skill ends there: the extension continues at «Finish» after
+An extension option → write `texts.json` with a comment for every finding of the three groups and every
+rejected deferral, never for an accepted one (do not show the drafts in chat), then use that skill (Skill tool) for PR <N>. This skill ends there: the extension continues at «Finish» after
 its `review_publish`, or at «Directly» when it fails. Those two headings are the extensions' entry points.
 
 ## Directly
 
-1. List every finding of the three groups, one line each: `<id> · <подтверждена | ниже порога | не подтверждена> ·
+1. List every finding of the three groups and every rejected deferral, one line each: `<id> · <подтверждена | ниже порога | не подтверждена | отсрочка отклонена> ·
    <блокирует: <category> | не блокирует> · <file>:<line> — <problem>`. Ask in text «Какие публикуем? Номера через запятую или «все»» and end the turn.
+   «все» with a rejected deferral in the list → pass every listed id, not "all".
    No findings at all → skip the list, `ids: []`. The user's answer to «Как публикуем?» or to this list may already name
    the verdict and the ids («апрувим без комментариев» → approve, `ids: []`; «запросить изменения по A-1» → request
    changes, `ids: ["A-1"]`) — then skip the list.

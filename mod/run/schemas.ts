@@ -46,6 +46,7 @@ export const FINDINGS: Schema = {
           thread: { type: 'string' },
           authorReply: { type: 'string' },
           followUp: { type: 'string' },
+          deferral: { type: 'string' },
         },
       },
     },

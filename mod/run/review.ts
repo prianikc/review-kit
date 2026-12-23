@@ -43,8 +43,8 @@ export interface OthersThread {
   findings: string[]
 }
 
-export function othersThreads(threads: DiscussionThread[], groups: { findings: Finding[]; belowBar: Finding[]; unconfirmed: Finding[] }): OthersThread[] {
-  const all = [...groups.findings, ...groups.belowBar, ...groups.unconfirmed]
+export function othersThreads(threads: DiscussionThread[], groups: { findings: Finding[]; belowBar: Finding[]; unconfirmed: Finding[]; deferred?: Finding[] }): OthersThread[] {
+  const all = [...groups.findings, ...groups.belowBar, ...groups.unconfirmed, ...(groups.deferred ?? [])]
   return threads.filter(thread => thread.status === 'open' && thread.opener === 'ревьюер').map(thread => ({
     id: thread.id, place: thread.place, replied: Boolean(thread.lastAuthorReply), findings: all.filter(item => item.thread === thread.id).map(item => item.id),
   }))
