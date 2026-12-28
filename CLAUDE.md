@@ -12,16 +12,17 @@ POSIX (Linux, macOS, WSL), git ≥ 2.38, Node 24. Версия — `version` в 
 | `.claude-plugin/` | манифест (`plugin.json`: версия, `userConfig`) и `marketplace.json` |
 | `hooks/hooks.json` | подключает мод `mod/register.ts` |
 | `mod/register.ts` | описания команды `/pr` и инструментов, подключение хуков (логика — в `mod/kit/`), хуки гейта агентов |
-| `mod/kit/` | логика мода: `engine` (общие опоры), `state` (прогон), `forge` (хостинг и конфиг), `start` (старт, stash, самоочистка), `prepare` (вход агентам, запуск воронки, сбор), `funnel` (агенты A–D через `$.agent.spawn`: ответы из `turn.complete`, gate на ответе, проверка схемы, повторы, таймаут, `raw.json`, сообщение «агенты закончили»), `publish` (ревью, ответы, commit+push), `finish` (`review_finish`), `worktrees` (`review_worktree`), `background` (фоновые сессии ревью: запуск, кнопки `PR-N`, переход, уборка), `gate`, `band` (кнопка PR над промптом); сценарные тесты — `scenarios.test.ts` |
+| `mod/kit/` | логика мода: `engine` (общие опоры), `state` (прогон), `forge` (хостинг и конфиг), `start` (старт, stash, самоочистка), `prepare` (вход агентам, запуск воронки, сбор), `funnel` (агенты A–D через `$.agent.spawn`: ответы из `turn.complete`, gate на ответе, проверка схемы, повторы, таймаут, `raw.json`, сообщение «агенты закончили»), `publish` (ревью, ответы, commit+push), `finish` (`review_finish`), `memo` (`memo_prepare`, `memo_save`), `worktrees` (`review_worktree`), `background` (фоновые сессии ревью: запуск, кнопки `PR-N`, переход, уборка), `gate`, `band` (кнопка PR над промптом); сценарные тесты — `scenarios.test.ts` |
 | `mod/testing/` | опоры тестов: `repo.ts` (git во временной папке), `engine.ts` (фейковый движок) |
 | `mod/forge/` | модель хостинга (`types.ts`), выбор адаптера и токена (`index.ts`), адаптеры (`forgejo.ts`), фейк для тестов |
 | `mod/status.ts` | сценарий и статус PR, intake замечаний |
-| `mod/run/` | правила Claude Code для PR (`rules.ts`), вход агентам (`input.ts`), схемы и проверка ответов агентов (`schemas.ts`), обсуждение PR (`discussion.ts`), сбор находок и триажа (`findings.ts`), тело ревью и ответы (`review.ts`), обзор и итог замечаний к своему PR (`overview.ts`) |
+| `mod/run/` | правила Claude Code для PR (`rules.ts`), вход агентам (`input.ts`), схемы и проверка ответов агентов (`schemas.ts`), обсуждение PR (`discussion.ts`), сбор находок и триажа (`findings.ts`), тело ревью, ответы и прошлые замечания (`review.ts`), пометки пользователя (`notes.ts`), обзор и итог замечаний к своему PR (`overview.ts`) |
 | `mod/guide.ts` | вход скилла `guide`: цель (PR или коммит), заголовок, сообщение, коммиты, stat, diff |
+| `mod/memo.ts` | памятка о проекте: формат, раздел для входа, изменения `main` |
 | `mod/git.ts` | переключение на PR, раунд, слияние базы, commit+push, уборка, worktree |
 | `mod/manifest.ts` | чистые функции gate: роли, разбор манифеста, непрочитанные файлы |
 | `agents/` | `correctness` (A), `quality` (B), `refuter` (C), `triage` (D) |
-| `skills/` | для пользователя — `guide`, `pr-flow`, `pr-confl`; внутренние (`user-invocable: false`) — `pr-review-run` (ревью и отчёт), `pr-publish-run` (публикация), `pr-feedback-run` (триаж), `pr-fix-run` (правки, commit+push), `pr-replies-run` (ответы) |
+| `skills/` | для пользователя — `guide`, `memo`, `pr-flow`, `pr-confl`; внутренние (`user-invocable: false`) — `pr-review-run` (ревью и отчёт), `pr-publish-run` (публикация), `pr-feedback-run` (триаж), `pr-fix-run` (правки, commit+push), `pr-replies-run` (ответы) |
 | `config/funnel.json` | пороги воронки |
 
 Рабочие файлы прогона в целевом проекте — `.review-kit/run/<N>/`.
@@ -36,6 +37,8 @@ POSIX (Linux, macOS, WSL), git ≥ 2.38, Node 24. Версия — `version` в 
 - Каждая остановка скилла заканчивается `review_finish` (кроме остановок шагов 5–6 `pr-fix-run`: правки в дереве, прогон открыт).
 - Ревью-кит удаляет только своё: ветку ревью, worktree ревью, папку прогона, гайды, свой stash — при завершении
   и при следующем `/pr`. Общую уборку веток и stash кит не делает.
+- Памятка `.notes/project-memo.md` живёт в основном дереве, вне git, и описывает `origin/main`, а не PR. Пишет её только
+  `memo_save`, уборка её не трогает. Для агентов это контекст: находку памяткой не обосновать.
 - Находка агента без сценария отказа отбрасывается.
 - Агенты A–D запускает только воронка мода (`mod/kit/funnel.ts`) своими типами (`review-kit:correctness` и т.д.); модели
   они предлагаются движку только пока воронка жива (`agent.offer`: иначе нельзя возобновить завершённого агента), а запуск не из воронки отклоняется (`agent.spawn`), инструмент Workflow кит не использует — gate висит только на них.
@@ -65,7 +68,8 @@ POSIX (Linux, macOS, WSL), git ≥ 2.38, Node 24. Версия — `version` в 
 - Файлы прогона, которые расширение читает (контракт, менять только с мажорной версией): `session.json` (`status:
   "active"` — прогон жив), `context.json` (`base`, `head`, `isOwn`, `state`), `findings.json` (`findings`, `belowBar`,
   `unconfirmed`, `deferred` — отложенные автором; отклонил ли пользователь отсрочку, видно по комментарию для неё в
-  `texts.json`), `texts.json` (`comments`), `hotspots.json` (`items`).
+  `texts.json`), `texts.json` (`comments`), `hotspots.json` (`items`), `notes.json` (`items`;
+  необязательный — выбранные пометки пользователя, публикует их только сам кит).
 
 ## Соглашения
 

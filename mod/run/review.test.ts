@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildDraft, buildReplies, chosenVerdict, openThreads, othersThreads, parseCovered, verdictName } from './review.ts'
+import { buildDraft, buildReplies, chosenVerdict, openThreads, othersThreads, parseCovered, priorThreads, verdictName } from './review.ts'
 import { MARKER } from '../status.ts'
 import type { Finding } from './findings.ts'
 import type { DiscussionThread } from './discussion.ts'
@@ -112,4 +112,25 @@ test('othersThreads: только открытые чужие треды, с н�
   const b1 = { ...f('B-1', 'non-blocking', 5), thread: 'T5' }
   assert.deepEqual(othersThreads(threads, { findings: [a1], belowBar: [], unconfirmed: [b1] }), [{ id: 'T2', place: 'a:2', replied: false, findings: ['A-1'] }, { id: 'T5', place: 'a:5', replied: true, findings: ['B-1'] }])
   assert.deepEqual(othersThreads([t('T2', 'ревьюер')], { findings: [], belowBar: [], unconfirmed: [] }), [{ id: 'T2', place: 'a:2', replied: false, findings: [] }])
+})
+
+test('priorThreads: только наши треды, включая закрытые; каждое состояние', () => {
+  const t = (id: string, opener: 'мы' | 'ревьюер' = 'мы', status: 'open' | 'resolved' = 'open'): DiscussionThread => ({ id, place: `a.ts:${id.slice(1)}`, status, last: opener, opener, nonBlocking: false, commentIds: [] })
+  const none = { findings: [], belowBar: [], unconfirmed: [], deferred: [] }
+  const state = (threads: DiscussionThread[], answers: Parameters<typeof priorThreads>[1], groups: Partial<typeof none> | object = {}) => priorThreads(threads, answers, { ...none, ...groups }).map(item => [item.id, item.state])
+  assert.deepEqual(state([t('T1'), t('T2', 'ревьюер'), t('T3', 'мы', 'resolved')], [{ id: 'T1', state: 'fixed', evidence: 'a.ts:4 — да' }, { id: 'T3', state: 'not-fixed' }, { id: 'T9', state: 'fixed', evidence: 'a.ts:1 — да' }]), [['T1', 'fixed'], ['T3', 'not-fixed']])
+  assert.deepEqual(state([t('T1'), t('T2')], [{ id: 'T1', state: 'answered', evidence: 'так задумано' }, { id: 'T2', state: 'deferred' }]), [['T1', 'answered'], ['T2', 'deferred']])
+  assert.deepEqual(state([t('T1'), t('T2')], [{ id: 'T2', state: 'fixed', evidence: 'исправлено' }]), [['T1', 'unchecked'], ['T2', 'unchecked']])
+})
+
+test('priorThreads: находки сильнее ответа агента', () => {
+  const thread: DiscussionThread = { id: 'T1', place: 'a.ts:1', status: 'open', last: 'мы', opener: 'мы', nonBlocking: false, commentIds: [] }
+  const on = (id: string, verdict: string): Finding => ({ ...f(id, 'blocking'), thread: 'T1', verdict })
+  const none = { findings: [], belowBar: [], unconfirmed: [], deferred: [] }
+  const fixed = [{ id: 'T1', state: 'fixed' as const, evidence: 'a.ts:4 — да' }]
+  assert.deepEqual(priorThreads([thread], fixed, { ...none, findings: [on('A-1', 'confirmed')] }), [{ id: 'T1', place: 'a.ts:1', status: 'open', state: 'not-fixed', findings: ['A-1'] }])
+  assert.equal(priorThreads([thread], fixed, { ...none, belowBar: [on('A-1', 'confirmed')] })[0].state, 'not-fixed')
+  assert.equal(priorThreads([thread], fixed, { ...none, belowBar: [on('A-1', 'cannot-refute')] })[0].state, 'fixed')
+  assert.equal(priorThreads([thread], fixed, { ...none, deferred: [on('A-1', 'confirmed')] })[0].state, 'deferred')
+  assert.equal(priorThreads([thread], [{ id: 'T1', state: 'not-fixed' }], { ...none, unconfirmed: [on('A-1', 'refuted')] })[0].state, 'unchecked')
 })

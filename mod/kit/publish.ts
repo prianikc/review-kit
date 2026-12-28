@@ -1,14 +1,23 @@
 import type { EngineInterface } from 'claude-code'
 import type { IntakeItem } from '../status.ts'
-import { reviewPool, type FindingsResult } from '../run/findings.ts'
+import { reviewPool, type Finding, type FindingsResult } from '../run/findings.ts'
 import { commitMerge, commitRound, mergeProblem, foreignChanges, gitText, messageProblem, pushRound, roundState, unpushed } from '../git.ts'
 import { APPROVABLE, buildDraft, buildReplies, chosenVerdict, parseCovered, type ExplicitVerdict, type Texts, type VerdictName } from '../run/review.ts'
+import { fileStates, lineCount } from '../run/input.ts'
+import { notesOf } from '../run/notes.ts'
 import { CONFIRM_TEXT_LIMIT, runner, readJson } from './engine.ts'
 import { writeContext } from './state.ts'
 import { forge } from './forge.ts'
 import { staleness } from './prepare.ts'
 
 const EXTENSION_SOURCE = /^ext\/[a-z0-9-]+$/
+
+async function runNotes($: EngineInterface, dir: string, { base, head }: { base: string; head: string }): Promise<Finding[]> {
+  const text = await $.fs.read(`${dir}/notes.json`).then(String, () => undefined)
+  if (text === undefined) return []
+  const states = await fileStates(runner($), base, head)
+  return notesOf(JSON.parse(text), new Map([...states].filter(([, state]) => state.text !== null).map(([path, state]) => [path, lineCount(state.text ?? '')])))
+}
 
 export async function publishReview($: EngineInterface, { pr, ids, source, verdict: asked }: { pr: number; ids: string[] | 'all'; source?: string; verdict?: ExplicitVerdict }): Promise<string> {
   const { dir, context } = await writeContext($, pr)
@@ -19,7 +28,9 @@ export async function publishReview($: EngineInterface, { pr, ids, source, verdi
   if (!(await $.fs.read(`${dir}/findings.json`).then(() => true, () => false))) return 'not published: в этом прогоне нет результатов агентов (findings.json) — вердикт не из чего считать. Сначала ревью агентами: review_prepare → сообщение мода «агенты закончили» → review_collect'
   const from = source === undefined ? dir : `${dir}/${source}`
   const stored = await readJson<FindingsResult>($, `${from}/findings.json`, { findings: [], belowBar: [], dropped: [], unconfirmed: [], deferred: [], notChecked: [] })
-  const findings = source === undefined ? reviewPool(stored) : stored.findings
+  const notes = source === undefined ? await runNotes($, dir, context).then(items => ({ items }), (error: unknown) => ({ error: (error as Error).message })) : { items: [] }
+  if ('error' in notes) return `not published: notes.json — ${notes.error}`
+  const findings = source === undefined ? [...reviewPool(stored), ...notes.items] : stored.findings
   const texts = await readJson<Texts>($, `${from}/texts.json`, { comments: {} })
   const deferred = new Set(source === undefined ? (stored.deferred ?? []).map(item => item.id) : [])
   const wanted = ids === 'all' ? findings.map(item => item.id).filter(id => !deferred.has(id)) : ids
@@ -41,7 +52,7 @@ export async function publishReview($: EngineInterface, { pr, ids, source, verdi
   })()
   if ('error' in chosen) return `not published: ${chosen.error}`
   const verdict: VerdictName = chosen.verdict
-  const { draft, notes } = buildDraft({ selected, texts: source !== undefined ? texts : { comments: texts.comments }, verdict, approve: APPROVABLE.includes(verdict), covered, capabilities: provider.capabilities })
+  const { draft, notes: remarks } = buildDraft({ selected, texts: source !== undefined ? texts : { comments: texts.comments }, verdict, approve: APPROVABLE.includes(verdict), covered, capabilities: provider.capabilities })
   const bare = draft.verdict === 'approve' && !draft.body.trim() && draft.comments.length === 0
   const inline = draft.comments.map(c => `• ${c.path}:${c.line} — ${c.body}`).join('\n')
   const question = bare ? `Одобрить PR ${pr} без комментариев?` : `Публикуем ревью PR ${pr} (${verdict})?\n\n${draft.body}\n\n${inline}`.slice(0, CONFIRM_TEXT_LIMIT)
@@ -49,7 +60,7 @@ export async function publishReview($: EngineInterface, { pr, ids, source, verdi
   if ('error' in answer) return `not published: окно подтверждения не открылось — ${answer.error} (вердикт ${verdict})`
   if (answer.choice !== 'Да') return `not published: пользователь отказал (вердикт ${verdict})`
   const { url } = await provider.publishReview(pr, draft)
-  return `published: ${url} (вердикт ${verdict})${notes.length ? `\n${notes.join('\n')}` : ''}`
+  return `published: ${url} (вердикт ${verdict})${remarks.length ? `\n${remarks.join('\n')}` : ''}`
 }
 
 export async function publishReplies($: EngineInterface, pr: number): Promise<string> {

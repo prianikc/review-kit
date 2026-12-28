@@ -20,6 +20,7 @@ export interface GuideSource {
   head: string
   notes: string[]
   discussion?: string
+  memo?: string
 }
 
 export function parseTarget(text: string): GuideTarget {
@@ -85,6 +86,6 @@ export async function guideText(run: Run, source: GuideSource): Promise<string> 
       budget.left -= diff.length
     }
   }
-  const sections = [header, ...(notes.length ? [`## NOTES\n${notes.map(note => `- ${note}`).join('\n')}`] : []), ...(source.discussion ? [source.discussion] : []), `## DIFF\n${fenced(diffs.join(''), 'diff')}`]
+  const sections = [header, ...(notes.length ? [`## NOTES\n${notes.map(note => `- ${note}`).join('\n')}`] : []), ...(source.discussion ? [source.discussion] : []), ...(source.memo ? [source.memo] : []), `## DIFF\n${fenced(diffs.join(''), 'diff')}`]
   return `${sections.join('\n\n')}\n`
 }

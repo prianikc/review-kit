@@ -14,11 +14,15 @@ No `context.json` → tell the user to run `/pr <N> review` and stop.
 
 1. `review_prepare` with `pr`, `kind: "review"`. An answer starting with `review-kit:` → report it, `review_finish`, stop. Do not review the changes yourself, give no verdict and offer no publishing — unless the user asks for it in a new message.
 2. The mod starts the agents itself, in the background; never start them yourself (no Workflow, no Agent tool).
-3. While the agents work, show the guide so the user reads what they are reviewing: say «Агенты проверяют PR <N> —
-   пока гайд по изменениям:» and follow the `review-kit:guide` skill (Skill tool) with target `<N>`. Its failure does not
-   stop the review — show its `review-kit: …` line. Then end the turn with «Отчёт придёт, когда агенты закончат.» and do
-   nothing else until the mod's message «review-kit: агенты PR <N> закончили (funnel)» or «… прерваны …» arrives. The
-   message arrived before the guide was done → finish the guide first.
+3. While the agents work, prepare the user to read the PR:
+   1. follow the `review-kit:memo` skill (Skill tool) — every round, it updates the memo when `main` moved. Its failure
+      does not stop the review: show its line and go on.
+   2. say «Агенты проверяют PR <N> — пока гайд по изменениям:» and follow the `review-kit:guide` skill (Skill tool) with
+      target `<N>`. Its failure does not stop the review — show its `review-kit: …` line.
+
+   Then end the turn with «Отчёт придёт, когда агенты закончат.» and do nothing else until the mod's message
+   «review-kit: агенты PR <N> закончили (funnel)» or «… прерваны …» arrives. The message arrived before both were done →
+   finish them first.
 4. `review_collect` with `pr`, `id: "funnel"`. An answer «review-kit: агенты ещё работают …» → end the turn and wait for
    the mod's message again.
    An answer starting with «PR изменился во время прогона:» → show that line, no report, no verdict, no publishing;
@@ -30,19 +34,22 @@ No `context.json` → tell the user to run `/pr <N> review` and stop.
 
 ## 2. Report
 
-The guide was shown in section 1; do not repeat it.
+Start with the guide's «Что меняет PR» block as it was shown, then the report; the rest of the guide is not repeated. The
+guide failed → no block. Colours: 🔴 blocking, 🟡 non-blocking, 🟠 `deferred`, ⚪ `belowBar`, `unconfirmed` and `ungated`.
+Every finding line starts with its colour, before `<id>`. These circles are for the chat only.
 
 `findings.json` holds `findings` (confirmed), `belowBar` (confirmed, below the bar), `unconfirmed` (refuted or dropped by
 a check; `mark` says why, `evidence` has C's argument), `deferred` (confirmed repeats of a thread whose fix the author agreed to but postponed; `deferral` — the author's words), `dropped` (ids with reasons), `ungated` (findings of an agent whose answer the read gate rejected — unchecked candidates, never confirmed), `incomplete` (true when an agent or C did not pass), `notChecked` and `discussion` — the
 PR's threads before this run (`threads`: `id`, `place`, `status`, `last` — whose word is last, `opener` — who opened it,
 `lastAuthorReply`), `open` — ids of the open threads, `others` — open threads opened by other reviewers or bots (`id`,
-`place`, `replied`, `findings` — ids of findings of any group that refer to it), `questions` — questions with no answer. Every finding has `thread` (`T<n>` or `null`); a
-follow-up to a thread also has `followUp`. In Russian, in this order; the very first line, before the sections, separates old from new:
+`place`, `replied`, `findings` — ids of findings of any group that refer to it), `questions` — questions with no answer, `prior` — our earlier threads and what became of them (`id`, `place`, `status`,
+`state`, `evidence`, `findings`). Every finding has `thread` (`T<n>` or `null`); a
+follow-up to a thread also has `followUp`. In Russian, in this order; the first line after the «Что меняет PR» block, before the sections, separates old from new:
 `Новых находок: <n> · повторов прежних замечаний: <n> · отложено автором: <n>` — `findings` with `thread: null`,
 `findings` with a `thread`, `deferred`.
-1. `Вердикт: <verdict>` with one line of reason, from `findings`: Changes requested if any blocking
+1. `<colour> Вердикт: <verdict>` (🔴 Changes requested, 🟡 Approved with comments or «Не завершено», 🟢 Approved) with one line of reason, from `findings`: Changes requested if any blocking
    finding (including a follow-up to an earlier thread), Approved with comments if only non-blocking, Approved if none.
-   When `incomplete` is true the verdict is never Approved or Approved with comments: write `Вердикт: Не завершено`
+   When `incomplete` is true the verdict is never Approved or Approved with comments: write `🟡 Вердикт: Не завершено`
    (Changes requested stays if a blocking finding exists) and name the roles that did not pass (`notChecked`), e.g.
    «угол correctness не проверен». Never offer to approve the PR on such a run.
    `deferred` never counts in the verdict and is never a reason for Changes requested. When it holds a blocking finding,
@@ -51,7 +58,12 @@ follow-up to a thread also has `followUp`. In Russian, in this order; the very f
    does not fix comes back from the agents as a follow-up finding, with the level the agents gave it on the kit's
    scale; another reviewer's thread blocks only through such a finding.
 2. `Статус: <status>` from `context.json`.
-3. «Подтверждённые» — each of `findings`: `<id> · <блокирует: <category> | не блокирует>[ · <mark>][ · <thread>] · <file>:<lines>` — the problem; its
+   Then «Прошлые замечания» — `discussion.prior`, our earlier comments; left out when empty. First the totals: «исправлено
+   <n> · снято ответом <n> · отложено <n> · не исправлено <n> · не проверено <n>», zeros left out. Then one line each:
+   `<✅ fixed | 💬 answered | 🟠 deferred | ❌ not-fixed | ❔ unchecked> <id> · <place> — <evidence, short>[ → <findings
+   ids>]`; for `unchecked` «проверить не удалось»; a `resolved` thread that is `not-fixed` adds «закрыт без правки». The
+   states come from agent A and never change the verdict; only findings do.
+3. «Подтверждённые» — each of `findings`: `<colour> <id> · <блокирует: <category> | не блокирует>[ · <mark>][ · <thread>] · <file>:<lines>` — the problem; its
    failure scenario or the rule it breaks; with `followUp` also «follow-up к <thread>: <followUp>».
    Then «Автор отложил» — each of `deferred` in the same form, plus «автор: <deferral>» and «риск: <followUp, else
    failureScenario>»; left out when `deferred` is empty.
@@ -61,7 +73,7 @@ follow-up to a thread also has `followUp`. In Russian, in this order; the very f
    автора> · <→ <findings ids> | находки нет — агенты сочли закрытым или пропустили>`; left out when `others` is empty.
 4. «Подтверждено, ниже порога» — each of `belowBar` in the same form plus `<confidence>%`.
 5. «Не подтверждено» — each of `unconfirmed` in the same form plus the reason: «опровергнуто: <evidence>» or the `mark`.
-6. «Не прошли gate» — each of `ungated` in the form of «Подтверждённые» (`<id> · <role> · <file>:<line>` — the problem; its
+6. «Не прошли gate» — each of `ungated` in the form of «Подтверждённые» (`⚪ <id> · <role> · <file>:<line>` — the problem; its
    failure scenario), under the line «Агент не прошёл проверку чтения — находки не проверены, их надёжность неизвестна»;
    left out when `ungated` is empty. They never change the verdict and never go to `review_publish`.
 7. «Не проверялось» — every `notChecked` entry, duplicates from `dropped` as «<id> — дубль <id>», and, when `baseFallback`

@@ -7,6 +7,7 @@ import { SETTINGS } from './kit/forge.ts'
 import { backgroundReview, reviewWorktreesAnswer } from './kit/worktrees.ts'
 import { type PrepareKind, type FunnelId, prepare, collect, prepareGuide } from './kit/prepare.ts'
 import { abandonFunnels, anyFunnelRunning, isFunnelAgent, settleTurn } from './kit/funnel.ts'
+import { prepareMemo, saveMemo } from './kit/memo.ts'
 import { publishReview, publishReplies, commitPush } from './kit/publish.ts'
 import { finishReview } from './kit/finish.ts'
 import { parsePrArgs, routePr, startConflict } from './kit/start.ts'
@@ -26,7 +27,7 @@ function changeGatedAgent($: EngineInterface, agentId: string, change: (agent: G
 const TOOL_SPECS = [
   {
     name: 'review_publish',
-    description: 'Publish the review of the active review-kit run: findings by ids (or "all") — confirmed, below the bar or unconfirmed — with texts from texts.json; "all" leaves out findings the author deferred (deferred) — name their ids to publish them. From chat the verdict follows the selected findings only (a blocking finding → request changes, otherwise approve; nothing selected → never request changes); verdict: "approve" | "request-changes" — the verdict the user named — overrides that, and an approval without selected findings goes out bare. The tool asks the user itself, publishing only on «Да». source: "ext/<name>" — the folder of an extension inside .review-kit/run/<N>/ with its own findings.json ({"findings"}) and texts.json ({"comments", "summary"?}); ids pick from those findings, summary becomes the review body, verdict is required; the tool still asks «Да/Нет». Refuses when the run has no agent results. Answers "published: <url> (вердикт …)" or "not published: … (вердикт …)" — «пользователь отказал» or «окно подтверждения не открылось».',
+    description: 'Publish the review of the active review-kit run: findings by ids (or "all") — confirmed, below the bar or unconfirmed — with texts from texts.json; "all" leaves out findings the author deferred (deferred) — name their ids to publish them. From chat the verdict follows the selected findings only (a blocking finding → request changes, otherwise approve; nothing selected → never request changes); verdict: "approve" | "request-changes" — the verdict the user named — overrides that, and an approval without selected findings goes out bare. The tool asks the user itself, publishing only on «Да». source: "ext/<name>" — the folder of an extension inside .review-kit/run/<N>/ with its own findings.json ({"findings"}) and texts.json ({"comments", "summary"?}); ids pick from those findings, summary becomes the review body, verdict is required; the tool still asks «Да/Нет». The user\'s own notes from notes.json (ids N-1…) are chosen the same way and are part of "all". Refuses when the run has no agent results. Answers "published: <url> (вердикт …)" or "not published: … (вердикт …)" — «пользователь отказал» or «окно подтверждения не открылось».',
     inputSchema: { type: 'object', properties: { pr: { type: 'number' }, ids: { oneOf: [{ const: 'all' }, { type: 'array', items: { type: 'string' } }] }, source: { type: 'string' }, verdict: { enum: ['approve', 'request-changes'] } }, required: ['pr', 'ids'] },
     isDeferred: false,
   },
@@ -76,6 +77,18 @@ const TOOL_SPECS = [
     name: 'guide_prepare',
     description: 'Prepare the input for a short guide to a PR or a commit: target is a PR number ("140", "#140") or a commit id/ref. Fetches the PR when needed, never switches the tree. Answers "guide: <path>" + the heading line — the file holds the PR description or commit message, commits, stat, notes and the diff; or "review-kit: …" on error.',
     inputSchema: { type: 'object', properties: { target: { type: 'string' } }, required: ['target'] },
+    isDeferred: false,
+  },
+  {
+    name: 'memo_prepare',
+    description: 'Compare the local project memo (.notes/project-memo.md of the main tree) with a fresh origin/main and prepare its draft. Answers lines: "memo: missing | rebuild | stale | fresh", "commit: <origin/main sha>", "from: <sha the memo describes | none>", "draft: <path to edit>", for stale also "changes: <path>" — commits and stat merged since; or "review-kit: …" on error.',
+    inputSchema: { type: 'object', properties: {} },
+    isDeferred: false,
+  },
+  {
+    name: 'memo_save',
+    description: 'Save the draft of memo_prepare as the project memo; commit and from — exactly as memo_prepare answered. The memo stays local, out of git. Answers "saved: <path>" or "not saved: …".',
+    inputSchema: { type: 'object', properties: { commit: { type: 'string' }, from: { type: 'string' } }, required: ['commit', 'from'] },
     isDeferred: false,
   },
   {
@@ -221,6 +234,22 @@ export const register: Register = (on, options) => {
       return { result: `review-kit: ${(error as Error).message}` }
     }
   }).catch(() => ({ result: 'review-kit: guide_prepare не выполнен' }))
+
+  on('tool.call', { tool: 'mcp__review-kit__memo_prepare' }, async $ => {
+    try {
+      return { result: await prepareMemo($) }
+    } catch (error) {
+      return { result: `review-kit: ${(error as Error).message}` }
+    }
+  }).catch(() => ({ result: 'review-kit: memo_prepare не выполнен' }))
+
+  on('tool.call', { tool: 'mcp__review-kit__memo_save' }, async ($, e) => {
+    try {
+      return { result: await saveMemo($, e as unknown as { commit: string; from: string }) }
+    } catch (error) {
+      return { result: `review-kit: ${(error as Error).message}` }
+    }
+  }).catch(() => ({ result: 'review-kit: memo_save не выполнен' }))
 
   on('tool.call', { tool: 'mcp__review-kit__review_finish' }, async ($, e) => {
     const { pr } = e as unknown as { pr: number }

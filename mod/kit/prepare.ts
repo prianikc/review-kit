@@ -3,13 +3,15 @@ import { commentIds, driftOf, loadPr, type IntakeItem, type PrData, type PrSnaps
 import { buildInput, B_SKIPPED, fileStates, lineCount, manifestText, notAttached, type TriageItem } from '../run/input.ts'
 import { readRules } from '../run/rules.ts'
 import { afterFunnel } from './background.ts'
-import { collectFindings, finishTriage, type GateRow, type ThresholdRow } from '../run/findings.ts'
+import { collectFindings, finishTriage, type GateRow, type ThreadAnswer, type ThresholdRow } from '../run/findings.ts'
 import { fetchHead, reviewBase, changedFiles, gitText, reviewed, snapshot } from '../git.ts'
 import { commitSource, guideText, parseTarget, prSource, type GuideSource, type GuideTarget } from '../guide.ts'
 import { triageText } from '../run/overview.ts'
 import { discussionOf, type Discussion, type DiscussionThread } from '../run/discussion.ts'
-import { openThreads, othersThreads } from '../run/review.ts'
+import { memoSection } from '../memo.ts'
+import { openThreads, othersThreads, priorThreads } from '../run/review.ts'
 import { RUN_FILES_EXCLUDE, projectRoot, exclude, runner, readJson } from './engine.ts'
+import { savedMemo } from './memo.ts'
 import { activeRun, runFacts, runDir, runContext } from './state.ts'
 import { forge, botLogins } from './forge.ts'
 import { funnelRunning, startFunnel, type FunnelId, type FunnelJob } from './funnel.ts'
@@ -35,6 +37,11 @@ export async function loadDiscussion($: EngineInterface, pr: number, { descripti
   return discussionOf(data, { bots, description })
 }
 
+async function memoText($: EngineInterface): Promise<string | undefined> {
+  const memo = await savedMemo($)
+  return memo?.commit ? memoSection(memo) : undefined
+}
+
 export async function writeInput($: EngineInterface, w: { pr: number; dir: string; id: FunnelId; base: string; head: string; rulesRev: string; foreign: boolean; discussion: Discussion & { failed?: string }; items?: TriageItem[]; scope?: string }): Promise<{ job: FunnelJob; notes: string[] }> {
   const run = runner($)
   const out = `${w.dir}/${w.id}`
@@ -42,7 +49,8 @@ export async function writeInput($: EngineInterface, w: { pr: number; dir: strin
   const sha = async (rev: string) => (await gitText(run, ['rev-parse', rev])).trim()
   const [base, head, rulesRev] = await Promise.all([sha(w.base), sha(w.head), sha(w.rulesRev)])
   const { rules, changedRules } = await readRules(run, { rev: rulesRev, base, head })
-  const input = await buildInput(run, { base, head, rules, items: w.items, scope: w.scope, discussion: w.discussion.text })
+  const memo = w.items ? undefined : await memoText($)
+  const input = await buildInput(run, { base, head, rules, items: w.items, scope: w.scope, memo, discussion: w.discussion.text })
   const notes = [
     ...(!w.items && rules.size === 0 ? [B_SKIPPED] : []),
     ...(w.foreign && changedRules.length ? [`PR меняет правила агентов: ${changedRules.join(', ')} — ревью шло по правилам базы`] : []),
@@ -112,7 +120,7 @@ async function rawText($: EngineInterface, pr: number, id: FunnelId, out: string
 export async function collect($: EngineInterface, pr: number, id: FunnelId): Promise<string> {
   const { dir } = await runContext($, pr)
   const out = `${dir}/${id}`
-  const raw = JSON.parse(await rawText($, pr, id, out)) as { failed?: string[] }
+  const raw = JSON.parse(await rawText($, pr, id, out)) as { failed?: string[]; threads?: ThreadAnswer[] }
   if (id === 'triage') {
     if (raw.failed?.includes('triage')) throw new Error('агент D не ответил — разбор не состоялся')
     const source = JSON.parse(String(await $.fs.read(`${dir}/intake.json`))) as { items?: TriageItem[] }
@@ -133,7 +141,7 @@ export async function collect($: EngineInterface, pr: number, id: FunnelId): Pro
     raw, changed, lineCounts, rules, skipped: notAttached(states), table, ...(await workflowNotes($, out)),
     threads: discussion.threads, repeats: id !== 'fix-check',
   })
-  const json = JSON.stringify({ ...result, discussion: { ...discussion, open: openThreads(discussion.threads), others: othersThreads(discussion.threads, result) } }, null, 2)
+  const json = JSON.stringify({ ...result, discussion: { ...discussion, open: openThreads(discussion.threads), others: othersThreads(discussion.threads, result), prior: priorThreads(discussion.threads, raw.threads ?? [], result) } }, null, 2)
   await $.fs.write(id === 'fix-check' ? `${out}/findings.json` : `${dir}/findings.json`, json)
   if (id === 'funnel') await afterFunnel($, pr).catch(error => $.ui.log(`review-kit: result.json не записан: ${String(error)}`))
   return id === 'fix-check' ? json : staleMarked($, pr, dir, json)
@@ -167,7 +175,7 @@ export async function guideSource($: EngineInterface, target: GuideTarget): Prom
 
 export async function prepareGuide($: EngineInterface, text: string): Promise<string> {
   const target = parseTarget(text)
-  const source = await guideSource($, target)
+  const source = { ...(await guideSource($, target)), memo: await memoText($) }
   const path = `${await projectRoot($)}/.review-kit/guide/${source.key}.md`
   await exclude($, RUN_FILES_EXCLUDE)
   await $.fs.write(path, await guideText(runner($), source))

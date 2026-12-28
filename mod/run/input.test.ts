@@ -103,3 +103,12 @@ test('itemsSection: ответы автора — метка answered и тек�
 test('manifestText: пути и заметки', () => {
   assert.equal(manifestText(['/r/CLAUDE.md'], ['нет правил']), '/r/CLAUDE.md\n# нет правил\n')
 })
+
+test('buildInput: PROJECT MEMO — между RULES и DISCUSSION; без памятки раздела нет', async () => {
+  const r = repo()
+  const base = r.commit('a.ts', '1\n', 'base')
+  const head = r.commit('a.ts', '2\n', 'head')
+  const text = await buildInput(r.run, { base, head, rules: new Map(), memo: '## PROJECT MEMO\nм', discussion: '## DISCUSSION\nо' })
+  assert.match(text, /apply to this PR\.\n\n## PROJECT MEMO\nм\n\n## DISCUSSION\nо\n\n## DIFF/)
+  assert.doesNotMatch(await buildInput(r.run, { base, head, rules: new Map() }), /PROJECT MEMO/)
+})

@@ -1,6 +1,6 @@
 import type { EngineInterface } from 'claude-code'
-import { FINDINGS, TRIAGE, VERDICTS, answerFormat, readAnswer, type Schema } from '../run/schemas.ts'
-import type { RawFunnel } from '../run/findings.ts'
+import { CORRECTNESS, FINDINGS, TRIAGE, VERDICTS, answerFormat, readAnswer, type Schema } from '../run/schemas.ts'
+import type { RawFunnel, ThreadAnswer } from '../run/findings.ts'
 import { gateAnswer, gateStopped, registerGatedAgent } from './gate.ts'
 import { SUBMIT_ATTEMPTS, runner, submitLater, wake } from './engine.ts'
 import { activeRun, runDir } from './state.ts'
@@ -176,19 +176,25 @@ function failedLog($: EngineInterface, role: string, outcome: Outcome): void {
   if ('failed' in outcome) $.ui.log(`review-kit: агент ${role} не ответил — ${outcome.failed}`)
 }
 
+function schemaOf(role: string): Schema {
+  return role === 'correctness' ? CORRECTNESS : FINDINGS
+}
+
 export async function runReview($: EngineInterface, job: FunnelJob & { roles: string[] }): Promise<RawFunnel> {
-  const answers = await Promise.all(job.roles.map(role => runAgent($, { out: job.out, pr: job.pr, role, prompt: `${header(job, role)}\n\n${answerFormat(FINDINGS)}`, schema: FINDINGS, label: `${PREFIX[role]} ${role}` })))
+  const answers = await Promise.all(job.roles.map(role => runAgent($, { out: job.out, pr: job.pr, role, prompt: `${header(job, role)}\n\n${answerFormat(schemaOf(role))}`, schema: schemaOf(role), label: `${PREFIX[role]} ${role}` })))
   answers.forEach((outcome, index) => failedLog($, job.roles[index] as string, outcome))
-  const values = answers.map(outcome => ('value' in outcome ? (outcome.value as { findings: Array<Record<string, unknown>>; notChecked: string[] }) : undefined))
+  const values = answers.map(outcome => ('value' in outcome ? (outcome.value as { findings: Array<Record<string, unknown>>; notChecked: string[]; threads?: ThreadAnswer[] }) : undefined))
   const failed = job.roles.filter((_, index) => !values[index])
   const findings = values.flatMap((value, index) => (value ? tagged(job.roles[index] as string, value.findings) : []))
   const notChecked = [...new Set(values.flatMap(value => value?.notChecked ?? []))]
   const ungated = answers.flatMap((outcome, index) => ('failed' in outcome && outcome.ungated ? tagged(job.roles[index] as string, (outcome.ungated as { findings: Array<Record<string, unknown>> }).findings) : []))
-  if (findings.length === 0) return { findings, verdicts: [], refuter: 'skipped', failed, roles: job.roles, notChecked, ungated }
+  const answered = values.flatMap(value => value?.threads ?? [])
+  const threads = answered.length ? { threads: answered } : {}
+  if (findings.length === 0) return { findings, verdicts: [], refuter: 'skipped', failed, roles: job.roles, notChecked, ungated, ...threads }
   const verdict = await runAgent($, { out: job.out, pr: job.pr, role: 'refuter', prompt: refuterPrompt(job, findings), schema: VERDICTS, label: 'C refuter' })
   if ('failed' in verdict) $.ui.log(`review-kit: агент C не ответил дважды (${verdict.failed}) — все находки пойдут как «не удалось проверить»`)
   const verdicts = 'value' in verdict ? (verdict.value as { verdicts: Array<Record<string, unknown>> }).verdicts : []
-  return { findings, verdicts, refuter: 'value' in verdict ? 'ok' : 'failed', failed, roles: job.roles, notChecked, ungated }
+  return { findings, verdicts, refuter: 'value' in verdict ? 'ok' : 'failed', failed, roles: job.roles, notChecked, ungated, ...threads }
 }
 
 export async function runTriage($: EngineInterface, job: FunnelJob & { ids: string[] }): Promise<{ items: unknown[]; failed: string[] }> {

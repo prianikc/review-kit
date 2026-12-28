@@ -13,6 +13,8 @@ your manifest, and the PR number.
 2. Read the review input. Its sections:
    - RULES — the list of rule files, each as `=== RULE FILE: <path> ===`; the text is in your manifest's copy
      `…/rules/<path>`, and a rule is cited by that `<path>`;
+   - PROJECT MEMO (when present) — how the project works, at an older commit of `main`. Context to find your way; it may
+     be outdated. It is not a rule and not evidence: never cite it, confirm everything in the code;
    - DISCUSSION — the PR's comments so far: inline threads `### T<n> · <path>:<line> · open|resolved · последнее
      слово: …`, general comments and review bodies by time, unanswered questions; `[мы]` marks our comments,
      `[автор]` the PR author's, `[бот]` a bot's;

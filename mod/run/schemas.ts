@@ -54,6 +54,22 @@ export const FINDINGS: Schema = {
   },
 }
 
+export const CORRECTNESS: Schema = {
+  ...FINDINGS,
+  properties: {
+    ...FINDINGS.properties,
+    threads: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'state'],
+        properties: { id: { type: 'string' }, state: { enum: ['fixed', 'answered', 'deferred', 'not-fixed'] }, evidence: { type: 'string' } },
+      },
+    },
+  },
+}
+
 export const VERDICTS: Schema = {
   type: 'object',
   additionalProperties: false,

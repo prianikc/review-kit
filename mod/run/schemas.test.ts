@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { FINDINGS, TRIAGE, VERDICTS, answerFormat, readAnswer } from './schemas.ts'
+import { CORRECTNESS, FINDINGS, TRIAGE, VERDICTS, answerFormat, readAnswer } from './schemas.ts'
 
 test('ответ в ```json-блоке после текста — берётся последний блок', () => {
   const text = 'Готово.\n```json\n{"findings":[],"notChecked":["x"]}\n```\nстарое:\n```json\n{"findings":[],"notChecked":[]}\n```'
@@ -52,4 +52,12 @@ test('answerFormat называет блок json и содержит схему
 test('слова отсрочки автора (deferral) сохраняются в находке', () => {
   const finding = { id: 'x', file: 'a', line: 2, severity: 'blocking', confidence: 90, problem: 'p', thread: 'T1', deferral: 'сделаем позже' }
   assert.deepEqual(readAnswer(FINDINGS, JSON.stringify({ findings: [finding], notChecked: [] })), { value: { findings: [finding], notChecked: [] } })
+})
+
+test('CORRECTNESS: threads необязателен, состояние — из списка; у FINDINGS поля нет', () => {
+  const answer = { findings: [], notChecked: [], threads: [{ id: 'T1', state: 'fixed', evidence: 'a.ts:4 — есть проверка' }] }
+  assert.deepEqual(readAnswer(CORRECTNESS, JSON.stringify(answer)), { value: answer })
+  assert.deepEqual(readAnswer(CORRECTNESS, '{"findings":[],"notChecked":[]}'), { value: { findings: [], notChecked: [] } })
+  assert.match((readAnswer(CORRECTNESS, '{"findings":[],"notChecked":[],"threads":[{"id":"T1","state":"ok"}]}') as { error: string }).error, /threads\[0\]\.state/)
+  assert.deepEqual(readAnswer(FINDINGS, JSON.stringify(answer)), { value: { findings: [], notChecked: [] } })
 })
