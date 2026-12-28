@@ -72,3 +72,11 @@ test('guideText: DISCUSSION из prSource — перед DIFF', async () => {
   const text = await guideText(r.run, prSource(pull(), { base, head, baseFallback: false, discussion: '## DISCUSSION\nобсуждения нет' }))
   assert.match(text, /## STAT[\s\S]*\n\n## DISCUSSION\nобсуждения нет\n\n## DIFF/)
 })
+
+test('guideText: памятка — перед DIFF; без неё раздела нет', async () => {
+  const r = repo()
+  r.commit('a.txt', '1\n', 'base')
+  const source = await commitSource(r.run, r.commit('a.txt', '2\n', 'правка'))
+  assert.match(await guideText(r.run, { ...source, memo: '## PROJECT MEMO\nм' }), /## PROJECT MEMO\nм\n\n## DIFF/)
+  assert.doesNotMatch(await guideText(r.run, source), /PROJECT MEMO/)
+})

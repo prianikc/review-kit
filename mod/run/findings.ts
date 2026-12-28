@@ -5,7 +5,7 @@ const VERDICTS = ['refuted', 'confirmed', 'cannot-refute', 'closed']
 const REPLY_LIMIT = 200
 const DEFERRED_MARK = 'автор отложил'
 const GATE_FAILURES = ['exhausted', 'stopped', 'hook-error', 'no-manifest']
-const EVIDENCE = /(?:^|[\s(`"'])([\p{L}\p{N}_./@-]+):(\d+)(?:-\d+)?/u
+export const EVIDENCE = /(?:^|[\s(`"'])([\p{L}\p{N}_./@-]+):(\d+)(?:-\d+)?/u
 const SEVERITY_RANK: Record<Severity, number> = { blocking: 2, 'non-blocking': 1 }
 export const CATEGORIES: readonly Category[] = ['regression', 'goal', 'architecture', 'security', 'rule']
 const MIN_QUOTE_WORDS = 6
@@ -75,6 +75,12 @@ export interface TriageAnswer {
   evidence?: string
 }
 
+export interface ThreadAnswer {
+  id: string
+  state: 'fixed' | 'answered' | 'deferred' | 'not-fixed'
+  evidence?: string
+}
+
 export interface RawFunnel {
   findings: Finding[]
   verdicts: Array<Record<string, unknown>>
@@ -83,6 +89,7 @@ export interface RawFunnel {
   roles: string[]
   notChecked: string[]
   ungated?: Finding[]
+  threads?: ThreadAnswer[]
 }
 
 function sameFile(path: string, file: string): boolean {

@@ -14,6 +14,8 @@ a rule you actually read.
 2. For each finding: open its file at the line, follow callers and types, see how neighbouring modules
    do it. For a rule finding, open the rule file and check it requires exactly this.
    The rules are the rule files of your manifest (listed by path in the RULES section of the input) — a rule quoted from anywhere else does not count.
+   `## PROJECT MEMO` of the input, when present, is context only and may be outdated: a finding is neither confirmed nor
+   refuted by it.
    Before judging, read `## DISCUSSION`. A finding that repeats an existing thread — ours, another reviewer's or a
    bot's — is closed when the code at the PR head no longer has the defect, the author's latest reply settles it (in
    the thread or in a general comment), or the thread is resolved. A thread nobody answered and the code did not fix

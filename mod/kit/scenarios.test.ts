@@ -10,7 +10,8 @@ import { runFacts } from './state.ts'
 import { backgroundReview, backgroundText, reviewWorktrees, reviewWorktreesAnswer } from './worktrees.ts'
 import { fakeEngine, type FakeReply } from '../testing/engine.ts'
 import { abandonFunnels, settleTurn } from './funnel.ts'
-import { collect, prepare } from './prepare.ts'
+import { collect, prepare, prepareGuide } from './prepare.ts'
+import { memoFile } from '../memo.ts'
 import { repo } from '../testing/repo.ts'
 import { fakeProvider } from '../forge/fake.ts'
 import type { PullRequest, Review, Thread } from '../forge/types.ts'
@@ -39,6 +40,7 @@ function ownWithComment(head: string): { reviews: Review[]; threads: Thread[] } 
 test('ревью в основном дереве с изменениями: stash → PR → finish — прежняя ветка, изменения на месте, ветки ревью нет', async () => {
   const { r } = prRepo()
   r.git('switch', '-qc', 'work'); writeFileSync(join(r.dir, 'a.txt'), 'wip')
+  mkdirSync(join(r.dir, '.notes')); writeFileSync(join(r.dir, '.notes/project-memo.md'), 'памятка')
   const { $, asked } = fakeEngine({ root: r.dir })
   assert.match(await routePr($, 7, 'return'), /stash «review-kit: pr-7/)
   assert.equal(r.git('branch', '--show-current'), 'feat')
@@ -48,6 +50,7 @@ test('ревью в основном дереве с изменениями: sta
   assert.equal(r.git('branch', '--list', 'feat'), '')
   assert.equal(r.git('stash', 'list'), '')
   assert.equal(existsSync(join(r.dir, '.review-kit/run/7')), false)
+  assert.equal(readFileSync(join(r.dir, '.notes/project-memo.md'), 'utf8'), 'памятка')
   assert.deepEqual(asked, [])
 })
 
@@ -347,4 +350,55 @@ test('разбор: D не ответил дважды — review_collect «аг
   await until(() => submitted.some(text => text.startsWith('review-kit: агенты PR 8 закончили (triage)')))
   assert.equal(spawned.length, 1)
   await assert.rejects(collect($, 8, 'triage'), /агент D не ответил — разбор не состоялся/)
+})
+
+test('памятка попадает во вход агентов и гайда; памятка без метки агентам не даётся', async () => {
+  const { r, base } = prRepo()
+  mkdirSync(join(r.dir, '.notes')); writeFileSync(join(r.dir, '.notes/project-memo.md'), memoFile(base, '# Проект'))
+  const { $ } = fakeEngine({ root: r.dir, manualClock: true, agents: agentsWith(() => 'silent') })
+  await routePr($, 7, 'return')
+  await prepare($, 7, 'review', [])
+  assert.match(readFileSync(join(r.dir, '.review-kit/run/7/funnel/input.md'), 'utf8'), /## PROJECT MEMO\n[^\n]*\n```markdown\n# Проект/)
+  await prepareGuide($, '7')
+  assert.match(readFileSync(join(r.dir, '.review-kit/guide/pr-7.md'), 'utf8'), /## PROJECT MEMO/)
+  writeFileSync(join(r.dir, '.notes/project-memo.md'), '# Без метки')
+  await prepareGuide($, '7')
+  assert.doesNotMatch(readFileSync(join(r.dir, '.review-kit/guide/pr-7.md'), 'utf8'), /## PROJECT MEMO/)
+})
+
+test('прошлые замечания: ответ агента A доходит до findings.json', async () => {
+  const comment = { id: 'c1', author: 'alice', body: 'нет проверки', createdAt: '2026-10-01T10:00:00Z', path: 'b.txt', line: 1, commitSha: 'x', reviewId: 'r1' }
+  const { r } = prRepo({
+    reviews: [{ id: 'r1', author: 'alice', state: 'changes', body: '', commitSha: 'x', submittedAt: '2026-10-01T10:00:00Z', dismissed: false }],
+    threads: [{ id: 'r1:b.txt:1', path: 'b.txt', line: 1, commitSha: 'x', comments: [comment], resolved: true }],
+  })
+  const answer: FakeReply = { answer: '```json\n{"findings":[],"notChecked":[],"threads":[{"id":"T1","state":"fixed","evidence":"b.txt:1 — есть"}]}\n```' }
+  const { $, submitted } = fakeEngine({ root: r.dir, manualClock: true, agents: agentsWith(() => answer) })
+  await routePr($, 7, 'return', 'review')
+  await prepare($, 7, 'review', [])
+  await until(() => submitted.some(text => text.includes('закончили (funnel)')))
+  await collect($, 7, 'funnel')
+  const stored = JSON.parse(readFileSync(join(r.dir, '.review-kit/run/7/findings.json'), 'utf8')) as { discussion: { prior: unknown[] } }
+  assert.deepEqual(stored.discussion.prior, [{ id: 'T1', place: 'b.txt:1', status: 'resolved', state: 'fixed', evidence: 'b.txt:1 — есть', findings: [] }])
+})
+
+test('review_publish: пометки пользователя — с находками, в вердикте и в «all»; повреждённый notes.json — отказ', async () => {
+  const { r, provider } = prRepo()
+  const { $, asked } = fakeEngine({ root: r.dir, answers: ['Да', 'Да'] })
+  await routePr($, 7, 'return')
+  const dir = join(r.dir, '.review-kit/run/7')
+  writeFileSync(join(dir, 'findings.json'), JSON.stringify({ findings: [], belowBar: [], dropped: [], unconfirmed: [], notChecked: [] }))
+  writeFileSync(join(dir, 'texts.json'), JSON.stringify({ comments: { 'N-1': 'переименуй' } }))
+  const save = (severity: string, line = 1) => writeFileSync(join(dir, 'notes.json'), JSON.stringify({ items: [{ id: 'N-1', file: 'b.txt', line, severity, problem: 'имя' }] }))
+  writeFileSync(join(dir, 'notes.json'), '{')
+  assert.match(await publishReview($, { pr: 7, ids: 'all' }), /^not published: notes\.json/)
+  save('non-blocking', 9)
+  assert.match(await publishReview($, { pr: 7, ids: ['N-1'] }), /^not published: notes\.json — N-1: строки 9 нет в b\.txt/)
+  assert.deepEqual(asked, [])
+  save('non-blocking')
+  assert.match(await publishReview($, { pr: 7, ids: 'all' }), /вердикт Approved with comments\)/)
+  assert.deepEqual(provider.published[0].draft.comments, [{ path: 'b.txt', line: 1, body: 'TODO: переименуй' }])
+  save('blocking')
+  assert.match(await publishReview($, { pr: 7, ids: ['N-1'] }), /вердикт Changes requested\)/)
+  assert.deepEqual(provider.published[1].draft.comments, [{ path: 'b.txt', line: 1, body: 'переименуй' }])
 })

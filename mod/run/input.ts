@@ -66,7 +66,7 @@ export function itemsSection(items: TriageItem[]): string {
   return `## ITEMS\n${blocks.join('\n\n')}`
 }
 
-export async function buildInput(run: Run, { base, head, rules, items, scope, discussion }: { base: string; head: string; rules: Map<string, string>; items?: TriageItem[]; scope?: string; discussion?: string }): Promise<string> {
+export async function buildInput(run: Run, { base, head, rules, items, scope, memo, discussion }: { base: string; head: string; rules: Map<string, string>; items?: TriageItem[]; scope?: string; memo?: string; discussion?: string }): Promise<string> {
   const rulesText = rules.size
     ? `Rule files apply to this PR. Read each whole from your manifest — the copy is \`rules/<path>\` next to this input; cite it by <path>.\n${[...rules.keys()].map(path => `=== RULE FILE: ${path} ===`).join('\n')}`
     : 'No rule files apply to this PR.'
@@ -78,7 +78,7 @@ export async function buildInput(run: Run, { base, head, rules, items, scope, di
   const states = await fileStates(run, base, head, changed)
   const skipped = notAttached(states)
   const files = [...states].map(([path, state]) => (skipped.has(path) ? `=== FILE: ${path} === (не приложен: ${skipped.get(path)})` : `=== FILE: ${path} ===\n${fenced(state.text ?? '')}`)).join('\n\n')
-  const sections = [`## RULES\n${rulesText}`, ...(discussion ? [discussion] : []), `## DIFF\n${fenced(diffs.join(''), 'diff')}`, `## FILES\n${files}`, ...(items ? [itemsSection(items)] : [])]
+  const sections = [`## RULES\n${rulesText}`, ...(memo ? [memo] : []), ...(discussion ? [discussion] : []), `## DIFF\n${fenced(diffs.join(''), 'diff')}`, `## FILES\n${files}`, ...(items ? [itemsSection(items)] : [])]
   return `${sections.join('\n\n')}\n`
 }
 

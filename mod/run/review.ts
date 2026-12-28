@@ -1,6 +1,6 @@
 import type { Reply, ReviewDraft } from '../forge/types.ts'
 import { MARKER } from '../status.ts'
-import type { Finding } from './findings.ts'
+import { EVIDENCE, type Finding, type ThreadAnswer } from './findings.ts'
 import { NON_BLOCKING_PREFIX, type DiscussionThread } from './discussion.ts'
 
 export const APPROVABLE: readonly VerdictName[] = ['Approved', 'Approved with comments']
@@ -48,6 +48,31 @@ export function othersThreads(threads: DiscussionThread[], groups: { findings: F
   return threads.filter(thread => thread.status === 'open' && thread.opener === 'ревьюер').map(thread => ({
     id: thread.id, place: thread.place, replied: Boolean(thread.lastAuthorReply), findings: all.filter(item => item.thread === thread.id).map(item => item.id),
   }))
+}
+
+export interface PriorThread {
+  id: string
+  place: string
+  status: DiscussionThread['status']
+  state: ThreadAnswer['state'] | 'unchecked'
+  evidence?: string
+  findings: string[]
+}
+
+export function priorThreads(threads: DiscussionThread[], answers: ThreadAnswer[], groups: { findings: Finding[]; belowBar: Finding[]; unconfirmed: Finding[]; deferred: Finding[] }): PriorThread[] {
+  const byId = new Map(answers.map(answer => [answer.id, answer]))
+  return threads.filter(thread => thread.opener === 'мы').map(thread => {
+    const on = (items: Finding[]) => items.filter(item => item.thread === thread.id)
+    const confirmed = [...on(groups.findings), ...on(groups.belowBar).filter(item => item.verdict === 'confirmed')]
+    const answer = byId.get(thread.id)
+    const all = [...on(groups.findings), ...on(groups.belowBar), ...on(groups.unconfirmed), ...on(groups.deferred)].map(item => item.id)
+    const row = { id: thread.id, place: thread.place, status: thread.status }
+    if (confirmed.length) return { ...row, state: 'not-fixed', findings: all }
+    if (on(groups.deferred).length) return { ...row, state: 'deferred', findings: all }
+    const unproven = !answer || (answer.state === 'fixed' && !EVIDENCE.test(answer.evidence ?? '')) || (answer.state === 'not-fixed' && on(groups.unconfirmed).length > 0)
+    if (unproven) return { ...row, state: 'unchecked', findings: all }
+    return { ...row, state: answer.state, ...(answer.evidence ? { evidence: answer.evidence } : {}), findings: all }
+  })
 }
 
 export function parseCovered(diffU0: string): Map<string, Set<number>> {

@@ -200,7 +200,7 @@ export async function applySwitch(run: Run, plan: SwitchPlan): Promise<{ head: s
 export const STASH_GONE = 'stash уже не найден'
 const OPERATIONS = [['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'], ['MERGE_HEAD', 'merge'], ['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']] as const
 const MARKER_LINE = '^(<<<<<<<|>>>>>>>)( |$)'
-const BASE_BRANCH = 'main'
+export const BASE_BRANCH = 'main'
 const REVIEW_WORKTREE = /^pr-(\d+)-/
 
 export type RoundState = 'commit' | 'push' | 'pushed'
